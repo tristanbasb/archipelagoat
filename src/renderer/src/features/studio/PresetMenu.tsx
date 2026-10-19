@@ -1,9 +1,10 @@
-// What to start a player from: the ArchipelaGOAT profiles of the game (Découverte, Standard,
-// Complet), then its own presets (Archipelago's option presets, from the local templates or the
-// site) and the way back to the defaults, as rows of chips. Each one starts over from the defaults.
+// What to start a player from: the ArchipelaGOAT profiles of the game, grouped by family (Durée,
+// Difficulté, Style), then its own presets (Archipelago's option presets, from the local templates or
+// the site) and the way back to the defaults, as rows of chips. Each one starts over from the defaults.
 import { IconRestore, IconSparkles, IconWand } from '@tabler/icons-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
+import { PROFILE_FAMILIES } from '@shared/profiles'
 import type { GameProfile } from '@shared/types'
 import { Tooltip } from '../../design/components'
 import { optionValueText, profileChecksText } from '../../lib/option-text'
@@ -11,7 +12,10 @@ import './PresetMenu.css'
 
 export interface PresetMenuProps {
   presets: readonly string[]
-  /** The game's profiles, in order; none while they are not known (or the game has no schema). */
+  /**
+   * The game's profiles, those left out for another one's twin excepted; none while they are not
+   * known (or the game has no schema).
+   */
   profiles: readonly GameProfile[]
   /** `null`: the defaults. */
   onApply: (preset: string | null) => void
@@ -69,6 +73,11 @@ export function PresetMenu({
   const { t } = useTranslation()
   const profilesLabelId = useId()
   const presetsLabelId = useId()
+  const familyId = useId()
+  const families = PROFILE_FAMILIES.map(({ family, ids }) => ({
+    family,
+    items: ids.flatMap((id) => profiles.find((profile) => profile.id === id) ?? []),
+  })).filter(({ items }) => items.length > 0)
   return (
     <div className={className ? `preset-menu ${className}` : 'preset-menu'}>
       {profiles.length > 0 && (
@@ -77,9 +86,24 @@ export function PresetMenu({
             <IconSparkles aria-hidden="true" />
             {t('screens.studio.presets.profiles')}
           </span>
-          <div className="preset-menu__chips">
-            {profiles.map((profile) => (
-              <ProfileChip key={profile.id} profile={profile} onApply={onApplyProfile} />
+          <div className="preset-menu__families">
+            {families.map(({ family, items }) => (
+              <div
+                key={family}
+                role="group"
+                aria-labelledby={`${familyId}-${family}`}
+                className="preset-menu__family"
+                data-family={family}
+              >
+                <span id={`${familyId}-${family}`} className="preset-menu__family-label">
+                  {t(`profiles.families.${family}`)}
+                </span>
+                <div className="preset-menu__chips">
+                  {items.map((profile) => (
+                    <ProfileChip key={profile.id} profile={profile} onApply={onApplyProfile} />
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </div>

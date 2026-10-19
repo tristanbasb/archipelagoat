@@ -127,44 +127,6 @@
   font-size: var(--fs-13);
 }
 
-/* The three profiles as wide segments, their checks under their name. */
-.ready-profiles.segmented {
-  display: flex;
-  width: 100%;
-}
-
-.ready-profiles .segmented__option {
-  flex: 1 1 0;
-  height: auto;
-  min-height: 48px;
-  padding: var(--sp-2) var(--sp-3);
-}
-
-.ready-profile {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-}
-
-.ready-profile__name {
-  font-size: var(--fs-14);
-}
-
-.ready-profile__checks {
-  color: var(--text-dim);
-  font-size: var(--fs-12);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.ready-profile__checks[data-measured] {
-  color: var(--neon-yellow);
-}
-
-.segmented__option[aria-checked='true'] .ready-profile__checks {
-  color: #fff;
-}
-
 .ready-changes {
   display: flex;
   flex-wrap: wrap;

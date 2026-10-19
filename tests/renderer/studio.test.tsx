@@ -771,6 +771,47 @@ describe('YAML studio', () => {
       expect(row.getByRole('button', { name: /^Standard/ })).toBeInTheDocument()
     })
 
+    it('groups the profiles by family, each with its change list as tooltip', async () => {
+      const grouped: GameProfiles = {
+        ...PROFILES,
+        profiles: [
+          ...PROFILES.profiles,
+          { id: 'hard', changes: [{ key: 'goal', from: 'ganon', to: 'bosses' }], checks: 203, range: null },
+          {
+            id: 'deathlink',
+            changes: [{ key: 'death_link', from: false, to: true }],
+            checks: null,
+            range: null,
+          },
+        ],
+        equals: { flash: 'discovery', long: 'complete', easy: 'standard' },
+      }
+      const { user } = await renderApp({
+        route: '/studio',
+        handlers: handlers({ 'profiles:get': () => grouped }),
+        config: NO_FX,
+      })
+      await startNew(user)
+
+      const row = within(await profileRow())
+      const names = (family: string): string[] =>
+        within(row.getByRole('group', { name: family }))
+          .getAllByRole('button')
+          .map((button) => button.textContent ?? '')
+      expect(names('Durée')).toEqual([
+        'Découverte ≈ 110 checks',
+        'Standard ≈ 203 checks',
+        'Complet 380–460 checks',
+      ])
+      expect(names('Difficulté')).toEqual(['Difficile ≈ 203 checks'])
+      expect(names('Style')).toEqual(['Death Link non mesuré'])
+      // A profile left out for another one's twin is not offered.
+      expect(row.queryByRole('button', { name: /^Éclair|^Long|^Facile/ })).toBeNull()
+
+      await user.hover(row.getByRole('button', { name: /^Difficile/ }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('goal : ganon → bosses')
+    })
+
     it("loads a chosen profile's options into the draft, starting over from the defaults, and can undo it", async () => {
       const { user, goat } = await renderApp({ route: '/studio', handlers: handlers(), config: NO_FX })
       await startNew(user)

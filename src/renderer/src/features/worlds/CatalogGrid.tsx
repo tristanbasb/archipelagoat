@@ -28,6 +28,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { isInstallable } from '@shared/catalog'
 import { isAllowedExternalUrl } from '@shared/external-url'
+import { DURATION_PROFILES, PROFILE_IDS } from '@shared/profiles'
 import type {
   CatalogEntry,
   CatalogSearchEntry,
@@ -35,7 +36,6 @@ import type {
   CatalogSource,
   GameEstimate,
   ProfileCounts,
-  ProfileId,
 } from '@shared/types'
 import {
   Badge,
@@ -780,25 +780,26 @@ function CatalogCard({
   )
 }
 
-const PROFILE_ORDER: readonly ProfileId[] = ['discovery', 'standard', 'complete']
-
 /**
- * "≈ 110 / 203 / 420 checks": what the profiles that are known give, in the fixed order Découverte,
- * Standard, Complet; named in its label and its tooltip. Nothing while they are unknown or the ask is
- * pending, but the line is always there and keeps its height: the grid never reflows when they arrive.
+ * "≈ 40 – 420 checks": the range of the Durée profiles that are known (Éclair to Complet), "≈ 203
+ * checks" when they give one count; every profile known named in its label and its tooltip. Nothing
+ * while they are unknown or the ask is pending, but the line is always there and keeps its height:
+ * the grid never reflows when they arrive.
  */
 function ProfileChecks({ counts }: { counts: ProfileCounts | null }): React.JSX.Element {
   const { t } = useTranslation()
-  const known = PROFILE_ORDER.flatMap((id) => {
+  const known = PROFILE_IDS.flatMap((id) => {
     const checks = counts?.[id]
     return checks === undefined
       ? []
       : [{ id, checks, text: t('profiles.count', { name: t(`profiles.names.${id}`), checks }) }]
   })
-  const last = known.at(-1)
+  const sizes = known.filter(({ id }) => DURATION_PROFILES.includes(id)).map(({ checks }) => checks)
+  const min = Math.min(...sizes)
+  const max = Math.max(...sizes)
   return (
     <p className="catalog-card__profiles">
-      {last && (
+      {sizes.length > 0 && (
         <Tooltip
           content={
             <ul className="catalog-card__profile-list">
@@ -814,7 +815,7 @@ function ProfileChecks({ counts }: { counts: ProfileCounts | null }): React.JSX.
             aria-label={known.map(({ text }) => text).join(' · ')}
             className="catalog-card__profile-counts"
           >
-            {t('profiles.line', { count: last.checks, list: known.map(({ checks }) => checks).join(' / ') })}
+            {min === max ? t('profiles.checks', { count: max }) : t('profiles.spread', { min, max })}
           </span>
         </Tooltip>
       )}

@@ -658,7 +658,7 @@ describe('WorldsScreen', () => {
     expect(within(celeste).getByText('jusqu’à 1 check')).toBeInTheDocument()
   })
 
-  it('shows on a card a compact line of the checks of the profiles that are known, nothing otherwise', async () => {
+  it('shows on a card a compact line of the range of the Durée profiles that are known, nothing otherwise', async () => {
     const goat = installGoatMock({
       'worlds:list': () => WORLDS,
       'catalog:list': () => SNAPSHOT,
@@ -670,7 +670,8 @@ describe('WorldsScreen', () => {
               max: game === 'Hollow Knight' ? 740 : null,
               profiles:
                 game === 'Hollow Knight'
-                  ? { discovery: 110, standard: 203, complete: 420 }
+                  ? // A difficulty or a style counts in the label, not in the range.
+                    { flash: 40, discovery: 110, standard: 203, long: 300, complete: 420, chaos: 203 }
                   : game === 'Pokemon Emerald'
                     ? // Only the profiles that exist: a copy of Standard is left out.
                       { discovery: 60, standard: 120 }
@@ -683,14 +684,16 @@ describe('WorldsScreen', () => {
     const grid = await screen.findByRole('list', { name: 'Mondes du catalogue' })
 
     const hollowKnight = within(grid).getByRole('article', { name: 'Hollow Knight' })
-    expect(await within(hollowKnight).findByText('≈ 110 / 203 / 420 checks')).toBeInTheDocument()
+    expect(await within(hollowKnight).findByText('≈ 40 – 420 checks')).toBeInTheDocument()
     // The size the game can reach stays on its line, and the profiles are named for assistive tech.
     expect(within(hollowKnight).getByText('jusqu’à 740 checks')).toBeInTheDocument()
     expect(
-      within(hollowKnight).getByLabelText('Découverte ≈ 110 · Standard ≈ 203 · Complet ≈ 420'),
+      within(hollowKnight).getByLabelText(
+        'Éclair ≈ 40 · Découverte ≈ 110 · Standard ≈ 203 · Long ≈ 300 · Complet ≈ 420 · Chaos ≈ 203',
+      ),
     ).toBeInTheDocument()
     const emerald = within(grid).getByRole('article', { name: 'Pokemon Emerald' })
-    expect(within(emerald).getByText('≈ 60 / 120 checks')).toBeInTheDocument()
+    expect(within(emerald).getByText('≈ 60 – 120 checks')).toBeInTheDocument()
     expect(within(emerald).getByLabelText('Découverte ≈ 60 · Standard ≈ 120')).toBeInTheDocument()
     // Unknown counts: nothing to read (no "non mesuré" on a card), but the line is there.
     const celeste = within(grid).getByRole('article', { name: 'Celeste' })
@@ -721,7 +724,7 @@ describe('WorldsScreen', () => {
       { name: 'Hollow Knight' },
     )
 
-    const line = await within(hollowKnight).findByText('≈ 110 / 203 / 420 checks')
+    const line = await within(hollowKnight).findByText('≈ 110 – 420 checks')
     expect(line).toHaveAttribute('tabindex', '0')
     act(() => line.focus())
     const tip = await screen.findByRole('tooltip')
@@ -753,7 +756,7 @@ describe('WorldsScreen', () => {
     expect(grid).not.toHaveTextContent(/≈|non mesuré/)
 
     answer?.()
-    expect((await within(grid).findAllByText('≈ 110 / 203 checks')).length).toBeGreaterThan(0)
+    expect((await within(grid).findAllByText('≈ 110 – 203 checks')).length).toBeGreaterThan(0)
     // The same lines, now filled.
     expect(grid.querySelectorAll('.catalog-card__profiles')).toHaveLength(lines.length)
   })
@@ -782,7 +785,7 @@ describe('WorldsScreen', () => {
     const grid = await screen.findByRole('list', { name: 'Catalog worlds' })
 
     const hollowKnight = within(grid).getByRole('article', { name: 'Hollow Knight' })
-    expect(await within(hollowKnight).findByText('≈ 110 / 203 / 420 checks')).toBeInTheDocument()
+    expect(await within(hollowKnight).findByText('≈ 110 – 420 checks')).toBeInTheDocument()
     expect(
       within(hollowKnight).getByLabelText('Discovery ≈ 110 · Standard ≈ 203 · Complete ≈ 420'),
     ).toBeInTheDocument()

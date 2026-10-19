@@ -1,0 +1,89 @@
+/* The profiles of « Jeu prêt »: a family per row, its label then its chips. */
+
+.profile-picker {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.profile-picker__family {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-2);
+}
+
+.profile-picker__family-label {
+  padding-top: 7px;
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.profile-picker__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-chip {
+  --tone: var(--neon-violet);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 30px;
+  padding: 6px var(--sp-3);
+  border: 0;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text-dim);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+  clip-path: var(--clip-corner-sm);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.profile-chip:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+.profile-chip:focus-visible {
+  outline-offset: 1px;
+}
+
+/* The profile chosen: lit like a segmented choice. */
+.profile-chip[aria-checked='true'] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--tone) 55%, var(--bg-2)),
+    color-mix(in srgb, var(--tone) 34%, var(--bg-1))
+  );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--tone) 80%, #fff),
+    var(--glow-sm);
+  color: #fff;
+  font-weight: 700;
+}
+
+.profile-chip__checks {
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-chip__checks[data-measured] {
+  color: var(--neon-yellow);
+}
+
+.profile-chip__checks:not([data-measured]) {
+  font-style: italic;
+}
+
+.profile-chip[aria-checked='true'] .profile-chip__checks {
+  color: #fff;
+}

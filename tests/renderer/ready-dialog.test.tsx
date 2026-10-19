@@ -6,7 +6,9 @@ import type {
   CatalogEntry,
   CatalogSnapshot,
   EditorDoc,
+  GameProfile,
   GameProfiles,
+  ProfileId,
   ReadyOutcome,
   ReadyPlan,
   WorldInfo,
@@ -394,6 +396,105 @@ describe('« Jeu prêt » dialog', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Installer et préparer' }))
     await waitFor(() => expect(goat.inputsOf('ready:run')).toHaveLength(1))
     expect(goat.inputsOf('ready:run')[0]).toMatchObject({ profile: 'discovery' })
+  })
+
+  it('groups the profiles in Durée, Difficulté and Style, hides those left out, and the arrows go across them all', async () => {
+    const profile = (id: ProfileId, checks: number | null): GameProfile => ({
+      id,
+      changes: [{ key: `${id}_option`, from: 0, to: 1 }],
+      checks,
+      range: null,
+    })
+    const twelve: GameProfiles = {
+      game: 'Celeste',
+      measured: true,
+      profiles: [
+        profile('flash', 45),
+        profile('discovery', 110),
+        { id: 'standard', changes: [], checks: 203, range: null },
+        profile('complete', 420),
+        profile('hard', 203),
+        profile('zen', 203),
+        profile('deathlink', null),
+      ],
+      // Long is Complet, Facile is Zen, and so on: they are not offered.
+      equals: { long: 'complete', easy: 'zen', chaos: 'standard', quick: 'discovery', marathon: 'complete' },
+    }
+    const { goat, dialog, user } = await openReady({ 'ready:prepare': () => plan({ profiles: twelve }) })
+
+    const group = within(dialog).getByRole('radiogroup', { name: 'Profil' })
+    const families = within(group).getAllByRole('group')
+    expect(families).toHaveLength(3)
+    const names = (family: HTMLElement): string[] =>
+      within(family)
+        .getAllByRole('radio')
+        .map((radio) => radio.querySelector('.profile-chip__name')?.textContent ?? '')
+    expect(within(group).getByRole('group', { name: 'Durée' })).toBe(families[0])
+    expect(names(within(group).getByRole('group', { name: 'Durée' }))).toEqual([
+      'Éclair',
+      'Découverte',
+      'Standard',
+      'Complet',
+    ])
+    expect(names(within(group).getByRole('group', { name: 'Difficulté' }))).toEqual(['Difficile'])
+    expect(names(within(group).getByRole('group', { name: 'Style' }))).toEqual(['Zen', 'Death Link'])
+    for (const hidden of ['Long', 'Facile', 'Chaos', 'Soirée rapide', 'Marathon']) {
+      expect(within(group).queryByRole('radio', { name: new RegExp(`^${hidden}`) })).toBeNull()
+    }
+    expect(within(group).getByRole('radio', { name: /^Éclair/ })).toHaveTextContent('≈ 45 checks')
+    expect(within(group).getByRole('radio', { name: /^Death Link/ })).toHaveTextContent('non mesuré')
+
+    // One stop for Tab, on the profile chosen.
+    const standard = within(group).getByRole('radio', { name: /^Standard/ })
+    expect(standard).toHaveAttribute('aria-checked', 'true')
+    expect(
+      within(group)
+        .getAllByRole('radio')
+        .filter((radio) => radio.tabIndex === 0),
+    ).toEqual([standard])
+
+    // The arrows go from family to family, and around.
+    standard.focus()
+    await user.keyboard('{ArrowRight}')
+    const complete = within(group).getByRole('radio', { name: /^Complet/ })
+    expect(complete).toHaveFocus()
+    expect(complete).toHaveAttribute('aria-checked', 'true')
+    await user.keyboard('{ArrowDown}')
+    const hard = within(group).getByRole('radio', { name: /^Difficile/ })
+    expect(hard).toHaveFocus()
+    expect(hard).toHaveAttribute('aria-checked', 'true')
+    expect(within(dialog).getByRole('list', { name: 'Changements du profil' })).toHaveTextContent(
+      'hard_option : 0 → 1',
+    )
+    await user.keyboard('{End}')
+    expect(within(group).getByRole('radio', { name: /^Death Link/ })).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    expect(within(group).getByRole('radio', { name: /^Éclair/ })).toHaveFocus()
+    await user.keyboard('{ArrowLeft}')
+    expect(within(group).getByRole('radio', { name: /^Death Link/ })).toHaveFocus()
+    await user.keyboard('{Home}{ArrowUp}{ArrowUp}')
+    const zen = within(group).getByRole('radio', { name: /^Zen/ })
+    expect(zen).toHaveFocus()
+    expect(zen).toHaveAttribute('aria-checked', 'true')
+    expect(
+      within(group)
+        .getAllByRole('radio')
+        .filter((radio) => radio.tabIndex === 0),
+    ).toEqual([zen])
+
+    await user.click(within(dialog).getByRole('button', { name: 'Installer et préparer' }))
+    await waitFor(() => expect(goat.inputsOf('ready:run')).toHaveLength(1))
+    expect(goat.inputsOf('ready:run')[0]).toMatchObject({ profile: 'zen' })
+  })
+
+  it('offers every profile before the world is installed, Standard chosen', async () => {
+    const { dialog } = await openReady({
+      'ready:prepare': () => plan({ profiles: { game: 'Celeste', profiles: [], measured: false } }),
+    })
+    const group = within(dialog).getByRole('radiogroup', { name: 'Profil' })
+    expect(within(group).getAllByRole('radio')).toHaveLength(12)
+    expect(within(group).getByRole('radio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(group).getByRole('radio', { name: 'Soirée rapide' })).toBeInTheDocument()
   })
 
   it('offers the update of an installed world, with its installed version only when it is known', async () => {

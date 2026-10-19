@@ -30,6 +30,25 @@
   color: var(--neon-cyan);
 }
 
+/* The profiles, a family per line: its label, then its chips. */
+.preset-menu__families {
+  display: grid;
+  gap: 6px;
+}
+
+.preset-menu__family {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-2);
+}
+
+.preset-menu__family-label {
+  padding-top: 7px;
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+}
+
 .preset-menu__chips {
   display: flex;
   flex-wrap: wrap;

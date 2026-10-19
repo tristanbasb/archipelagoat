@@ -28,10 +28,10 @@ import { useNavigate } from 'react-router-dom'
 import { toAppErrorData, type AppErrorData } from '@shared/errors'
 import { isAllowedExternalUrl } from '@shared/external-url'
 import type { ChannelInput } from '@shared/ipc/contract'
+import { PROFILE_IDS } from '@shared/profiles'
 import type {
   AppConfig,
   CatalogEntry,
-  GameProfile,
   ProfileId,
   ReadyDestination,
   ReadyOutcome,
@@ -60,7 +60,7 @@ import { useTask } from '../../hooks/useTask'
 import { useWorldInstall, WORLD_QUERIES } from '../../hooks/useWorldInstall'
 import { describeError } from '../../lib/errors'
 import { invoke } from '../../lib/goat'
-import { optionValueText, profileChecksText } from '../../lib/option-text'
+import { optionValueText } from '../../lib/option-text'
 import { stageLabel } from '../../lib/task-stages'
 import { useConfig } from '../../stores/config'
 import { PixelConfetti } from '../session/PixelConfetti'
@@ -68,6 +68,7 @@ import { fileNamePart } from '../studio/editor-ops'
 import { deliveredDraft, isDirty, keepDraft, keptDraft } from '../studio/studio-draft'
 import { GameCover } from './GameCover'
 import { parentDir } from './model'
+import { ProfilePicker, type OfferedProfile } from './ProfilePicker'
 import { readyDialogOpened } from './ready-runs'
 import { CodeWarning, ReleaseUnavailableActions, TIER_TONE } from './TrustDialog'
 import { useErrorToast } from './useErrorToast'
@@ -91,7 +92,6 @@ type DestinationKind = AppConfig['readyDestination']
 const MAX_PLAYER_NAME = 16
 /** The value of the session list's "new session" option (session ids are UUIDs). */
 const NEW_SESSION = '+new'
-const PROFILE_ORDER: readonly ProfileId[] = ['discovery', 'standard', 'complete']
 /** The stages of the world's install, one step on the dialog's track. */
 const INSTALL_STAGES: ReadonlySet<string> = new Set(['download', 'inspect', 'install'])
 const STEPS = ['install', 'templates', 'profile', 'validate', 'deliver'] as const
@@ -145,12 +145,15 @@ const installs = (plan: ReadyPlan, update: boolean): boolean =>
 const destinationKind = (destination: ReadyDestination): DestinationKind =>
   destination.kind === 'new-session' ? 'session' : destination.kind
 
-/** The profiles to pick from: the game's, else all three while it has no schema yet (Ruling 26). */
-function offeredProfiles(plan: ReadyPlan): { id: ProfileId; profile: GameProfile | null }[] {
+/**
+ * The profiles to pick from: the game's (those left out for another one's twin are not), else every
+ * one while it has no schema yet (Ruling 26).
+ */
+function offeredProfiles(plan: ReadyPlan): OfferedProfile[] {
   const { profiles } = plan.profiles
   return profiles.length > 0
     ? profiles.map((profile) => ({ id: profile.id, profile }))
-    : PROFILE_ORDER.map((id) => ({ id, profile: null }))
+    : PROFILE_IDS.map((id) => ({ id, profile: null }))
 }
 
 /** `t` for the dialog's own texts (`screens.worlds.ready.*`). */
@@ -197,7 +200,9 @@ export function ReadyDialog({ request, onClose }: ReadyDialogProps): React.JSX.E
 
   /** What a first plan starts from: Standard, the name and the destination of the last run. */
   const firstChoices = (fresh: ReadyPlan): Choices => ({
-    profile: offeredProfiles(fresh).some(({ id }) => id === 'standard') ? 'standard' : 'discovery',
+    profile: offeredProfiles(fresh).some(({ id }) => id === 'standard')
+      ? 'standard'
+      : (offeredProfiles(fresh)[0]?.id ?? 'standard'),
     playerName: config.playerName,
     destination: config.readyDestination,
     sessionId: fresh.sessions[0]?.id ?? NEW_SESSION,
@@ -694,27 +699,11 @@ function ReadyForm({
         <h3 id={profileHeadingId} className="ready-section__title">
           {r('profile.label')}
         </h3>
-        <Segmented<ProfileId>
-          className="ready-profiles"
+        <ProfilePicker
           label={r('profile.label')}
+          offered={offered}
           value={choices.profile}
           onChange={(profile) => onChange({ profile })}
-          options={offered.map(({ id, profile }) => ({
-            value: id,
-            label: (
-              <span className="ready-profile">
-                <span className="ready-profile__name">{t(`profiles.names.${id}`)}</span>
-                {profile && (
-                  <span
-                    className="ready-profile__checks"
-                    data-measured={profile.checks !== null || undefined}
-                  >
-                    {profileChecksText(profile, t)}
-                  </span>
-                )}
-              </span>
-            ),
-          }))}
         />
         {picked === null ? (
           <p className="ready-section__hint">{r('profile.afterInstall')}</p>

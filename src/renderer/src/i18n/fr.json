@@ -175,13 +175,26 @@
   },
   "profiles": {
     "names": {
+      "flash": "Éclair",
       "discovery": "Découverte",
       "standard": "Standard",
-      "complete": "Complet"
+      "long": "Long",
+      "complete": "Complet",
+      "easy": "Facile",
+      "hard": "Difficile",
+      "zen": "Zen",
+      "chaos": "Chaos",
+      "deathlink": "Death Link",
+      "quick": "Soirée rapide",
+      "marathon": "Marathon"
+    },
+    "families": {
+      "duration": "Durée",
+      "difficulty": "Difficulté",
+      "style": "Style"
     },
     "notMeasured": "non mesuré",
-    "line_one": "≈ {{list}} check",
-    "line_other": "≈ {{list}} checks",
+    "spread": "≈ {{min}} – {{max}} checks",
     "checks_one": "≈ {{count}} check",
     "checks_other": "≈ {{count}} checks",
     "range": "{{min}}–{{max}} checks",
