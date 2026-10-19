@@ -32,7 +32,8 @@ export interface ProfilesService extends Profiles {
    * `task`: the game's refinement running is joined, else one starts at once (whatever game the
    * background refines), its measures in the foreground while a task waits for it. A joined one that
    * no longer holds once over (the world or the option schema changed meanwhile) is followed by one
-   * for the game as it is now. Resolves with the game's profiles then, `measured` only when they
+   * for the game as it is now. Resolves with the game's profiles once its Durée profiles are kept
+   * (its difficulty and style ones are measured after, in the background), `measured` only when they
    * hold. Rejects as the refinement does, or with TASK_CANCELLED once `task` is cancelled: the
    * refinement then goes on in the background, at background priority, and keeps its profiles.
    */
@@ -57,10 +58,13 @@ interface Run {
   /** Its last progress, which a task that joins it gets at once. */
   last: Parameters<TaskHandle['progress']> | null
   /**
-   * Settles as it does, once it is over (out of `runs`, its game queued again if `again`);
+   * The game's Durée profiles kept (what « Jeu prêt » waits for), as soon as they are; else settles
+   * as the refinement does, once it is over (out of `runs`, its game queued again if `again`);
    * TASK_CANCELLED when its task is cancelled before it starts.
    */
   done: Promise<GameProfiles>
+  /** Once it is over, however it ended: out of `runs`, the refinement that follows it, if any, known. */
+  ended: Promise<void>
 }
 
 /**
@@ -81,9 +85,14 @@ export function createProfilesService(ctx: CoreContext, deps: ProfilesServiceDep
    */
   const runs = new Map<string, Run>()
 
-  async function refineLogged(game: string, task: TaskHandle, lane: MeasureLane): Promise<GameProfiles> {
+  async function refineLogged(
+    game: string,
+    task: TaskHandle,
+    lane: MeasureLane,
+    onKept: (kept: GameProfiles) => void,
+  ): Promise<GameProfiles> {
     try {
-      const refined = await profiles.refine(game, task, lane)
+      const refined = await profiles.refine(game, task, lane, onKept)
       noSchema.delete(game)
       return refined
     } catch (error) {
@@ -104,14 +113,18 @@ export function createProfilesService(ctx: CoreContext, deps: ProfilesServiceDep
   /** Starts refining `game` as a `profiles` task, at background priority. */
   function start(game: string): Run {
     const done = Promise.withResolvers<GameProfiles>()
+    const over = Promise.withResolvers<void>()
     // Nobody may wait for it: its waiters handle its failure.
     done.promise.catch(() => undefined)
+    /** The Durée profiles were kept: its waiters went on then, the rest is measured in the background. */
+    let early = false
     const run: Run = {
       again: false,
       lane: createLane('background'),
       waiters: new Set(),
       last: null,
       done: done.promise,
+      ended: over.promise,
     }
     runs.set(game, run)
     /** How its refinement ended; null for a task cancelled before it started. */
@@ -131,7 +144,11 @@ export function createProfilesService(ctx: CoreContext, deps: ProfilesServiceDep
           },
           log: (stream, line) => task.log(stream, line),
         }
-        return refineLogged(game, relay, run.lane).then(
+        const onKept = (kept: GameProfiles): void => {
+          early = true
+          done.resolve(kept)
+        }
+        return refineLogged(game, relay, run.lane, onKept).then(
           (value) => {
             ended = { status: 'fulfilled', value }
             return value
@@ -146,9 +163,13 @@ export function createProfilesService(ctx: CoreContext, deps: ProfilesServiceDep
         runs.delete(game)
         if (run.again && !waiting.includes(game)) waiting.push(game)
         startNext()
-        // Its waiters go on only now: the refinement that follows it, if any, is known.
-        if (ended?.status === 'fulfilled') done.resolve(ended.value)
-        else done.reject(ended === null ? new AppError('TASK_CANCELLED') : ended.reason)
+        // Its waiters go on only now, unless its Durée profiles were kept already: the refinement
+        // that follows it, if any, is known.
+        if (!early) {
+          if (ended?.status === 'fulfilled') done.resolve(ended.value)
+          else done.reject(ended === null ? new AppError('TASK_CANCELLED') : ended.reason)
+        }
+        over.resolve()
       },
     )
     return run
@@ -262,7 +283,10 @@ export function createProfilesService(ctx: CoreContext, deps: ProfilesServiceDep
         }
         const now = await profiles.get(game)
         if (now.measured) return now
-        // Refined for a world version or an option schema that changed since: refined again below.
+        // Refined for a world version or an option schema that changed since: refined again below,
+        // once this one is over (its difficulty and style measures may still run).
+        await joined.ended
+        throwIfCancelled(task.signal)
       }
       // Refined now rather than in its turn (the refinement a world change queued included).
       const queued = waiting.indexOf(game)

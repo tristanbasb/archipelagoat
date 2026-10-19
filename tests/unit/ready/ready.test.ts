@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { ProcessInfo } from '@main/core/ap/processes'
 import type { MeasureInput } from '@main/core/checks/measure'
 import {
@@ -11,7 +12,9 @@ import {
   type ReadyRun,
 } from '@main/core/ready/ready'
 import { createPickedPaths, type PickedPaths } from '@main/core/system/picked-paths'
+import { createProfiles } from '@main/core/profiles/profiles'
 import type { TaskHandle } from '@main/core/tasks'
+import { parseTemplate } from '@main/core/yaml/template-parser'
 import type { ValidationContext } from '@main/core/yaml/validate'
 import { createIpcRegistry } from '@main/ipc/registry'
 import registerReadyHandlers from '@main/ipc/ready'
@@ -324,10 +327,14 @@ function makeDeps(): ReadyDeps {
       profileYaml: (game, profile, playerName) => {
         calls.push(`profileYaml ${game} ${profile} ${playerName}`)
         const found = kept.get(game) ?? profilesOf(game)
-        const made = madeOf(found, profile)
+        const twin = madeOf(found, profile)
+        // One whose measure failed: Standard instead.
+        const unavailable = found.profiles.some((one) => one.id === twin && one.error)
+        const made = unavailable ? 'standard' : twin
         return Promise.resolve({
           profile: made,
           measured: found.measured,
+          unavailable,
           text: yaml(game, made, playerName, changesOf(found, made)),
         })
       },
@@ -549,6 +556,7 @@ describe('ready', () => {
       playerName: 'Tristan',
       restartNeeded: false,
       refinementFailed: false,
+      profileUnavailable: false,
     })
   })
 
@@ -752,9 +760,10 @@ describe('ready', () => {
     refine = () => Promise.reject(new AppError('TASK_CANCELLED'))
     expect((await readyFor('hollow_knight', { profile: 'discovery' })).outcome.refinementFailed).toBe(true)
 
-    // Standard delivered for a heuristic Complet that is its twin: nothing unrefined to tell.
+    // Standard delivered for a heuristic Complet that is its twin: said all the same, since Complet
+    // was asked and the measures that would have made it could not run.
     const twin = await readyFor('hollow_knight', { profile: 'complete' })
-    expect(twin.outcome).toMatchObject({ profile: 'standard', refinementFailed: false })
+    expect(twin.outcome).toMatchObject({ profile: 'standard', refinementFailed: true })
   })
 
   it('only a profile whose size comes from measures waits for the refinement', async () => {
@@ -811,6 +820,66 @@ describe('ready', () => {
     kept.clear()
     const quick = await readyFor('hollow_knight', { profile: 'quick' })
     expect(quick.outcome).toMatchObject({ profile: 'discovery', refinementFailed: true })
+  })
+
+  it('a profile that does not generate with the game gives Standard, and says so', async () => {
+    // Refined: Chaos did not generate.
+    void keep({
+      ...refinedOf(HK),
+      profiles: [
+        ...refinedOf(HK).profiles,
+        {
+          id: 'chaos',
+          changes: [{ key: 'trap_chance', from: 10, to: 100 }],
+          checks: null,
+          range: null,
+          error: { code: 'GENERATION_FAILED' },
+        },
+      ],
+    })
+    const { outcome } = await readyFor('hollow_knight', { profile: 'chaos' })
+    expect(calls.filter((call) => call.startsWith('refine'))).toEqual([])
+    expect(outcome).toMatchObject({
+      profile: 'standard',
+      profileUnavailable: true,
+      refinementFailed: false,
+      text: yamlOf(HK, 'standard', 'Tristan'),
+    })
+  })
+
+  it('on the real TUNIC template, Zen gives Zen at once, with nothing to tell', async () => {
+    const tunic = parseTemplate(
+      readFileSync(
+        join(fileURLToPath(new URL('../../fixtures/templates/', import.meta.url)), 'TUNIC.yaml'),
+        'utf8',
+      ),
+    )
+    entries.set('tunic', coreEntry('TUNIC'))
+    games.set('TUNIC', { worldVersion: null })
+    localTemplates.add('TUNIC')
+    const real = createProfiles(core.ctx, {
+      templates: { getSchema: () => Promise.resolve(tunic) },
+      measurer: { measureDoc: () => Promise.resolve({ checks: 100, range: null, error: null }) },
+      worldVersion: () => Promise.resolve('0.6.8'),
+    })
+    const deps = makeDeps()
+    ready = createReady(core.ctx, {
+      ...deps,
+      profiles: {
+        get: (game) => real.get(game),
+        profileYaml: (game, profile, playerName) => real.profileYaml(game, profile, playerName),
+        refineNow: (game, task) => {
+          calls.push(`refine ${game}`)
+          return real.refine(game, task)
+        },
+      },
+    })
+    const { plan, outcome } = await readyFor('tunic', { profile: 'zen' })
+    expect(plan.profiles.profiles.map((profile) => profile.id)).toContain('zen')
+    expect(calls.filter((call) => call.startsWith('refine'))).toEqual([])
+    expect(outcome).toMatchObject({ profile: 'zen', refinementFailed: false, profileUnavailable: false })
+    expect(outcome.text).toContain('description: ArchipelaGOAT · Zen')
+    expect(outcome.text).toMatch(/^ {2}fool_traps: "?off"?$/m)
   })
 
   it('never delivers the heuristic profile silently, even after a refinement that does not hold any more', async () => {

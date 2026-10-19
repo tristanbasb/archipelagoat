@@ -242,6 +242,7 @@
       "session": "Added to the session “{{name}}”.",
       "sessionUnnamed": "Added to the session.",
       "renamed": "Added as “{{name}}”: “{{asked}}” was already taken in this session.",
+      "sameAs": "Same as {{profile}} for this game",
       "file": "Saved here:",
       "openSession": "Open the session",
       "openFolder": "Open the folder",
@@ -261,6 +262,8 @@
       "restart": "Restart Archipelago",
       "restartBody": "Its open programs will only see {{game}} after a restart.",
       "runningBody": "Archipelago programs are open: restart them if they do not find {{game}}.",
+      "unavailable": "This profile does not generate with this game",
+      "unavailableBody": "The {{profile}} profile could not be generated with {{game}}: the Standard profile was prepared instead.",
       "unrefined": "Unrefined estimate",
       "unrefinedBody": "{{game}} could not be measured: this {{profile}} profile is picked from its option names alone, with no guarantee on its check count."
     }

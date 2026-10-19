@@ -778,6 +778,13 @@ describe('YAML studio', () => {
           ...PROFILES.profiles,
           { id: 'hard', changes: [{ key: 'goal', from: 'ganon', to: 'bosses' }], checks: 203, range: null },
           {
+            id: 'chaos',
+            changes: [{ key: 'amount', from: 5, to: 99 }],
+            checks: null,
+            range: null,
+            error: { code: 'GENERATION_FAILED' },
+          },
+          {
             id: 'deathlink',
             changes: [{ key: 'death_link', from: false, to: true }],
             checks: null,
@@ -805,8 +812,8 @@ describe('YAML studio', () => {
       ])
       expect(names('Difficulté')).toEqual(['Difficile ≈ 203 checks'])
       expect(names('Style')).toEqual(['Death Link non mesuré'])
-      // A profile left out for another one's twin is not offered.
-      expect(row.queryByRole('button', { name: /^Éclair|^Long|^Facile/ })).toBeNull()
+      // A profile left out for another one's twin is not offered, nor one that does not generate.
+      expect(row.queryByRole('button', { name: /^Éclair|^Long|^Facile|^Chaos/ })).toBeNull()
 
       await user.hover(row.getByRole('button', { name: /^Difficile/ }))
       expect(await screen.findByRole('tooltip')).toHaveTextContent('goal : ganon → bosses')

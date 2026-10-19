@@ -688,6 +688,11 @@ export interface GameProfile {
   changes: OptionChange[]
   checks: number | null
   range: [number, number] | null
+  /**
+   * Its measure failed once refined: its YAML does not generate with this game. It is not offered,
+   * and « Jeu prêt » gives Standard for it. Absent (or null) otherwise.
+   */
+  error?: AppErrorData | null
 }
 
 /**
@@ -768,4 +773,9 @@ export interface ReadyOutcome {
    * (Ruling 34).
    */
   refinementFailed: boolean
+  /**
+   * The profile asked (or the one it equals) does not generate with this game (its measure failed
+   * once refined): Standard was delivered instead.
+   */
+  profileUnavailable: boolean
 }

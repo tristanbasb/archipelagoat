@@ -76,7 +76,8 @@ export function PresetMenu({
   const familyId = useId()
   const families = PROFILE_FAMILIES.map(({ family, ids }) => ({
     family,
-    items: ids.flatMap((id) => profiles.find((profile) => profile.id === id) ?? []),
+    // A profile that does not generate with the game is not offered.
+    items: ids.flatMap((id) => profiles.find((profile) => profile.id === id && !profile.error) ?? []),
   })).filter(({ items }) => items.length > 0)
   return (
     <div className={className ? `preset-menu ${className}` : 'preset-menu'}>

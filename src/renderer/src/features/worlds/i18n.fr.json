@@ -242,6 +242,7 @@
       "session": "Ajouté à la session «\u00a0{{name}}\u00a0».",
       "sessionUnnamed": "Ajouté à la session.",
       "renamed": "Ajouté sous le nom «\u00a0{{name}}\u00a0»\u00a0: «\u00a0{{asked}}\u00a0» était déjà pris dans cette session.",
+      "sameAs": "Identique à {{profile}} pour ce jeu",
       "file": "Enregistré ici\u00a0:",
       "openSession": "Ouvrir la session",
       "openFolder": "Ouvrir le dossier",
@@ -261,6 +262,8 @@
       "restart": "Redémarre Archipelago",
       "restartBody": "Ses programmes ouverts ne verront {{game}} qu’après un redémarrage.",
       "runningBody": "Des programmes Archipelago sont ouverts\u00a0: redémarre-les s’ils ne trouvent pas {{game}}.",
+      "unavailable": "Ce profil ne génère pas avec ce jeu",
+      "unavailableBody": "Le profil {{profile}} n’a pas pu être généré avec {{game}}\u00a0: c’est le profil Standard qui a été préparé.",
       "unrefined": "Estimation non affinée",
       "unrefinedBody": "{{game}} n’a pas pu être mesuré\u00a0: ce profil {{profile}} est choisi d’après le seul nom de ses options, sans garantie sur son nombre de checks."
     }

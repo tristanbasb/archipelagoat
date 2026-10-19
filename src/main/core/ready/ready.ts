@@ -154,6 +154,7 @@ interface Pending {
     text: string
     checks: number | null
     refinementFailed: boolean
+    profileUnavailable: boolean
   } | null
   validated: boolean
   /** The session a run created for a `new-session` destination: a retry adds to it. */
@@ -368,7 +369,9 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
         playerName,
         text: made.text,
         checks: measured.checks,
-        refinementFailed: MEASURED_PROFILES.has(made.profile) && !made.measured,
+        // Said for the profile asked: one whose size comes from measures, whose refinement did not hold.
+        refinementFailed: MEASURED_PROFILES.has(input.profile) && !made.measured && !made.unavailable,
+        profileUnavailable: made.unavailable,
       }
       pending.yaml = yaml
       pending.validated = false
@@ -392,6 +395,7 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
       ...delivery,
       restartNeeded: pending.installedWorld && (await isApRunning()),
       refinementFailed: yaml.refinementFailed,
+      profileUnavailable: yaml.profileUnavailable,
     }
     pending.outcome = outcome
     task.progress('done', 100)

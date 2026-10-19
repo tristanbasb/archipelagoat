@@ -146,13 +146,13 @@ const destinationKind = (destination: ReadyDestination): DestinationKind =>
   destination.kind === 'new-session' ? 'session' : destination.kind
 
 /**
- * The profiles to pick from: the game's (those left out for another one's twin are not), else every
- * one while it has no schema yet (Ruling 26).
+ * The profiles to pick from: the game's (not those left out for another one's twin, nor those that do
+ * not generate with it), else every one while it has no schema yet (Ruling 26).
  */
 function offeredProfiles(plan: ReadyPlan): OfferedProfile[] {
   const { profiles } = plan.profiles
   return profiles.length > 0
-    ? profiles.map((profile) => ({ id: profile.id, profile }))
+    ? profiles.flatMap((profile) => (profile.error ? [] : [{ id: profile.id, profile }]))
     : PROFILE_IDS.map((id) => ({ id, profile: null }))
 }
 
@@ -700,7 +700,7 @@ function ReadyForm({
           {r('profile.label')}
         </h3>
         <ProfilePicker
-          label={r('profile.label')}
+          labelledBy={profileHeadingId}
           offered={offered}
           value={choices.profile}
           onChange={(profile) => onChange({ profile })}
@@ -966,9 +966,26 @@ function ReadyClear({
       ? r('done.renamed', { name: outcome.playerName, asked })
       : null
 
+  // The profile asked is another one's twin for this game: the one delivered is named (Ruling 26).
+  const sameAs =
+    lastRun !== null && lastRun.profile !== outcome.profile && !outcome.profileUnavailable
+      ? r('done.sameAs', { profile: t(`profiles.names.${outcome.profile}`) })
+      : null
+
   const notes = plan?.notes
   const setupUrl = notes?.setupUrl ?? null
   const items: { key: string; icon: ReactNode; title: string; body: string; action?: ReactNode }[] = []
+  // The profile asked does not generate with the game: Standard was made instead.
+  if (outcome.profileUnavailable)
+    items.push({
+      key: 'unavailable',
+      icon: <IconAlertTriangle />,
+      title: r('notes.unavailable'),
+      body: r('notes.unavailableBody', {
+        game: outcome.game,
+        profile: t(`profiles.names.${lastRun?.profile ?? outcome.profile}`),
+      }),
+    })
   // The game could not be measured: the profile comes from its option names alone (Ruling 34).
   if (outcome.refinementFailed)
     items.push({
@@ -1039,6 +1056,7 @@ function ReadyClear({
         </p>
         {where !== null && <p className="ready-clear__where">{where}</p>}
         {renamed !== null && <p className="ready-clear__where">{renamed}</p>}
+        {sameAs !== null && <p className="ready-clear__where">{sameAs}</p>}
       </div>
       {items.length > 0 && (
         <section className="ready-notes" aria-labelledby={notesId}>

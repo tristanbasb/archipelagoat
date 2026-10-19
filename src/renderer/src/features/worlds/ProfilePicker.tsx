@@ -20,13 +20,18 @@ export interface ProfilePickerProps {
   offered: readonly OfferedProfile[]
   value: ProfileId
   onChange: (id: ProfileId) => void
-  /** Names the radio group. */
-  label: string
+  /** The id of the visible heading that names the radio group. */
+  labelledBy: string
 }
 
 const NEXT_KEYS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
 
-export function ProfilePicker({ offered, value, onChange, label }: ProfilePickerProps): React.JSX.Element {
+export function ProfilePicker({
+  offered,
+  value,
+  onChange,
+  labelledBy,
+}: ProfilePickerProps): React.JSX.Element {
   const { t } = useTranslation()
   const id = useId()
   const buttons = useRef(new Map<ProfileId, HTMLButtonElement>())
@@ -61,7 +66,7 @@ export function ProfilePicker({ offered, value, onChange, label }: ProfilePicker
   }
 
   return (
-    <div role="radiogroup" aria-label={label} className="profile-picker">
+    <div role="radiogroup" aria-labelledby={labelledBy} className="profile-picker">
       {families.map(({ family, items }) => (
         <div
           key={family}

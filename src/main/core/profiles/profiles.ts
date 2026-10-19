@@ -3,16 +3,18 @@
 // (balancing's candidates) toward fewer or more checks; Standard is the defaults with death link off.
 // Difficulté: Facile and Difficile keep Standard's size and give the difficulty options the easiest or
 // the hardest choice they are known to have (never a glitch nor a trick), Facile turning the traps
-// off. Style: Zen (no trap), Chaos (every trap at its most), Death Link (the only one with death link
+// off. Style: Zen (no trap), Chaos (more traps), Death Link (the only one with death link
 // on), Soirée rapide (Découverte's size, Facile) and Marathon (Complet's size, Difficile). Découverte
 // also takes the easiest difficulty and turns the traps off, as it always did.
 // They come first from the names and kinds of the options alone (`heuristicProfiles`): only the
 // options whose name tells the size are turned then, never a numeric range that does not say what it
 // counts (a price, a cap, a multiplier). Then from measures (`refine`, in the background): Standard,
 // each of the first twelve size options alone toward fewer and toward more checks (numeric ranges
-// included), then each profile once. Only the size changes whose measured effect goes the right way
-// are kept: Éclair aims at 20 to 30 % of Standard's checks, Découverte at 50 to 60 %, Long at 140 to
-// 160 %, Complet takes them all. A refined game is kept in `dataRoot/profiles/<file-safe game>.json`
+// included), then each profile once: the Durée ones first, kept for « Jeu prêt », then the difficulty
+// and style ones (Death Link has Standard's count). Only the size changes whose measured effect goes
+// the right way are kept: Éclair aims at 20 to 30 % of Standard's checks, Découverte at 50 to 60 %,
+// Long at 140 to 160 %, Complet takes them all. A profile whose measure fails keeps its error: it is
+// not offered, and « Jeu prêt » gives Standard for it. A refined game is kept in `dataRoot/profiles/<file-safe game>.json`
 // for its world version and option schema. A profile equal to Standard, or to a profile before it, is
 // left out: choosing it gives the profile it equals.
 import { createHash } from 'node:crypto'
@@ -22,7 +24,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { TOGGLE_OFF } from '@shared/data/ap-constants'
 import { AppError, type AppErrorData } from '@shared/errors'
-import { PROFILE_IDS } from '@shared/profiles'
+import { MEASURED_PROFILES, PROFILE_IDS } from '@shared/profiles'
 import { applyPreset, docFromSchema } from '@shared/studio-model'
 import type {
   GameProfile,
@@ -132,12 +134,23 @@ const DIFFICULTY_NAMES: readonly RegExp[] = [
   /^logic/,
   /glitch/,
   /trick/,
-  /(?:^|_)fight_logic$/,
+  /(?:^|_)(?:fight|combat)_logic$/,
   /^enemy_(?:health|damage)$/,
   /^item_(?:pool|functionality)$/,
 ]
 /** The options whose harder choices turn on glitches or tricks: Difficile never touches them. */
 const GLITCH_NAME = /glitch|trick/
+/**
+ * The options Difficile moves: a `*difficulty*`, `enemy_*` or item pool option, or a combat logic.
+ * Any other option about logic is left alone: a harder logic is tricks in many worlds (A Hat in
+ * Time's logic_difficulty, The Messenger's logic_level, Celeste's logic_difficulty).
+ */
+const HARD_NAMES: readonly RegExp[] = [/difficulty/, /^enemy_/, /^item_(?:pool|functionality)$/]
+const COMBAT_LOGIC = /(?:^|_)(?:fight|combat)_logic$/
+/** The trap options Chaos leaves alone: how hard a trap hits or lasts, and links to other players. */
+const TRAP_INTENSITY = /_(?:increase|duration|strength|intensity|damage)(?:_|$)|link/
+/** The trap ranges Chaos takes to their most: a share of the items. Other counts go halfway there. */
+const TRAP_SHARE = /percentage|chance|rate/
 /** A choice that leaves the logic: glitches (not `glitchless`), tricks, no logic, out of logic. */
 const GLITCH_CHOICE = /glitch(?!less)|trick|no_logic|out_of_logic|^ool$|sequence_break/
 const TRAP_NAME = /trap/
@@ -198,13 +211,22 @@ function trapOffValue(option: OptionSchema): unknown {
 }
 
 /**
- * The value that gives a trap option the most traps (Chaos): on for a toggle, the top of a range, the
- * first of CHAOS_CHOICES it has, else the last choice of one that can be turned off (a scale of
- * amounts); undefined for anything else (a list, a dict, a choice of what traps look like).
+ * The value that gives a trap option the most traps (Chaos): on for a toggle, the top of a range of a
+ * share (percentage, chance, rate) and halfway from the default to the top for a count, the first of
+ * CHAOS_CHOICES it has, else the last choice of one that can be turned off (a scale of amounts).
+ * Undefined for how hard or long a trap hits, a link to other players, and anything else (a list, a
+ * dict, a choice of what traps look like).
  */
 function trapMaxValue(option: OptionSchema): unknown {
+  const name = snakeKey(option.key)
+  if (TRAP_INTENSITY.test(name)) return undefined
   if (option.kind === 'toggle') return true
-  if (isRangeKind(option)) return option.range?.max
+  if (isRangeKind(option)) {
+    const max = option.range?.max
+    if (max === undefined || TRAP_SHARE.test(name)) return max
+    // A count of traps: halfway from the default to the most.
+    return typeof option.default === 'number' ? Math.round((option.default + max) / 2) : undefined
+  }
   if (!isChoiceKind(option)) return undefined
   return (
     firstKnown(option, CHAOS_CHOICES) ??
@@ -244,11 +266,14 @@ function easiestValue(option: OptionSchema): unknown {
 /**
  * The hardest choice Difficile knows that `option` has, in the order of HARD_CHOICES, never one that
  * leaves the logic. Undefined, and the option stays at its default, for a toggle (on is not known to
- * be harder), an option about glitches or tricks (its harder choices turn them on), or one with none
- * of them.
+ * be harder), an option about glitches or tricks (its harder choices turn them on), an option about
+ * logic but a combat logic (HARD_NAMES), or one with none of them.
  */
 function hardestValue(option: OptionSchema): unknown {
-  if (option.kind === 'toggle' || GLITCH_NAME.test(snakeKey(option.key))) return undefined
+  const name = snakeKey(option.key)
+  if (option.kind === 'toggle' || GLITCH_NAME.test(name)) return undefined
+  const moved = name.includes('logic') ? COMBAT_LOGIC.test(name) : HARD_NAMES.some((one) => one.test(name))
+  if (!moved) return undefined
   return firstKnown(option, HARD_CHOICES, (name) => !GLITCH_CHOICE.test(name))
 }
 
@@ -357,13 +382,22 @@ function changesOf(
 /**
  * The profiles left out, each with the profile it equals: in DEDUPE_ORDER, a profile with the same
  * changes as Standard or as one kept before it (the changes are in the schema's order in each).
- * Unmeasured, Éclair and Long are left out only for being Standard's twins.
+ * Unmeasured, Éclair and Long are left out only for being Standard's twins, and a profile is compared
+ * only with those of its kind (MEASURED_PROFILES or not), Standard being of both.
  */
 function equalsOf(changes: Record<ProfileId, OptionChange[]>, measured: boolean): Map<ProfileId, ProfileId> {
   const kept: ProfileId[] = []
   const equals = new Map<ProfileId, ProfileId>()
   for (const id of DEDUPE_ORDER) {
-    const among = !measured && AIMED.has(id) ? kept.filter((one) => one === 'standard') : kept
+    // Unmeasured, a profile made from the option names alone is never another one's twin for a
+    // profile whose size comes from measures, nor the reverse: « Jeu prêt » waits for the latter only.
+    const sameKind = (one: ProfileId): boolean =>
+      one === 'standard' || MEASURED_PROFILES.has(one) === MEASURED_PROFILES.has(id)
+    const among = measured
+      ? kept
+      : AIMED.has(id)
+        ? kept.filter((one) => one === 'standard')
+        : kept.filter(sameKind)
     const twin = among.find((one) => isDeepStrictEqual(changes[one], changes[id]))
     if (twin === undefined) kept.push(id)
     else equals.set(id, twin)
@@ -379,12 +413,16 @@ function assemble(
   measured: boolean,
 ): GameProfiles {
   const equals = equalsOf(changes, measured)
-  const profiles = PROFILE_IDS.filter((id) => !equals.has(id)).map((id): GameProfile => ({
-    id,
-    changes: changes[id],
-    checks: measures[id]?.checks ?? null,
-    range: measures[id]?.range ?? null,
-  }))
+  const profiles = PROFILE_IDS.filter((id) => !equals.has(id)).map((id): GameProfile => {
+    const error = measures[id]?.error ?? null
+    return {
+      id,
+      changes: changes[id],
+      checks: measures[id]?.checks ?? null,
+      range: measures[id]?.range ?? null,
+      ...(error === null ? {} : { error }),
+    }
+  })
   return { game, profiles, measured, equals: Object.fromEntries(equals) }
 }
 
@@ -462,6 +500,15 @@ const keptSchema = z.object({
       changes: z.array(z.object({ key: z.string(), from: z.unknown(), to: z.unknown() })),
       checks: z.number().int().nonnegative().nullable(),
       range: z.tuple([z.number(), z.number()]).nullable(),
+      error: z
+        .custom<AppErrorData>(
+          (value) =>
+            typeof value === 'object' &&
+            value !== null &&
+            typeof (value as { code?: unknown }).code === 'string',
+        )
+        .nullable()
+        .optional(),
     }),
   ),
   /** Each profile left out → the profile it equals. */
@@ -485,11 +532,12 @@ const hashOf = (schema: GameSchema): string =>
 const profilesOf = (kept: Kept): GameProfiles => ({
   game: kept.game,
   measured: true,
-  profiles: kept.profiles.map(({ id, changes, checks, range }) => ({
+  profiles: kept.profiles.map(({ id, changes, checks, range, error }) => ({
     id,
     changes: changes.map(({ key, from, to }) => ({ key, from, to })),
     checks,
     range,
+    ...(error === null || error === undefined ? {} : { error }),
   })),
   equals: { ...kept.equals },
 })
@@ -523,10 +571,19 @@ export interface Profiles {
    * Measures the game's profiles (task stages `prepare`, `generate` with the measures `done` /
    * `total`, `done`) and keeps them; the kept ones when they still hold. Rejects with the error of
    * Standard's measure (AP_ROM_MISSING, AP_NOT_INSTALLED…): nothing is kept then. A size option whose
-   * measure fails is left out. `checks:changed` tells the renderer the counts changed. Its measures
-   * wait with `priority`: background by default, since nobody waits for it.
+   * measure fails is left out; a profile whose measure fails keeps the error (`error`). The Durée
+   * profiles (and Soirée rapide, Marathon) are measured and kept first, then given to `onKept`: what
+   * « Jeu prêt » waits for. The difficulty and style profiles are measured after, and kept with them
+   * (Death Link has Standard's count: death link changes no location). `checks:changed` tells the
+   * renderer the counts changed, each time. Its measures wait with `priority`: background by
+   * default, since nobody waits for it.
    */
-  refine(game: string, task: TaskHandle, priority?: MeasurePriority | MeasureLane): Promise<GameProfiles>
+  refine(
+    game: string,
+    task: TaskHandle,
+    priority?: MeasurePriority | MeasureLane,
+    onKept?: (profiles: GameProfiles) => void,
+  ): Promise<GameProfiles>
   /**
    * The player YAML of a profile: `name` (the player's, else `Player{number}`), `description:
    * ArchipelaGOAT · <profile>`, `game`, then every option of the game at its default with the
@@ -535,8 +592,9 @@ export interface Profiles {
   yamlFor(game: string, profile: ProfileId, playerName: string): Promise<string>
   /**
    * The player YAML of a profile with what it was made from, read at once: the profile written, the
-   * one it equals (under that one's own name) for a profile left out (Ruling 26), and whether the
-   * game's profiles are refined for its world version and option schema now.
+   * one it equals (under that one's own name) for a profile left out (Ruling 26), Standard for one
+   * whose measure failed (`unavailable`), and whether the game's profiles are refined for its world
+   * version and option schema now.
    */
   profileYaml(game: string, profile: ProfileId, playerName: string): Promise<ProfileYaml>
   /**
@@ -553,6 +611,8 @@ export interface ProfileYaml {
   profile: ProfileId
   /** Refined; false: made from the option names alone. */
   measured: boolean
+  /** The profile asked (or the one it equals) does not generate with this game: Standard is written. */
+  unavailable: boolean
   text: string
 }
 
@@ -640,11 +700,12 @@ export function createProfiles(ctx: CoreContext, deps: ProfilesDeps): Profiles {
       return (await current(game)).profiles
     },
 
-    async refine(game, task, priority = 'background') {
+    async refine(game, task, priority = 'background', onKept) {
       task.progress('prepare', 0)
       const key = await keyOf(game)
       const already = keptFor(game, key)
       if (already) {
+        onKept?.(already)
         task.progress('done', 100)
         return already
       }
@@ -712,18 +773,32 @@ export function createProfiles(ctx: CoreContext, deps: ProfilesDeps): Profiles {
         (planned, id) => planned.size === null || sizes[id]?.has(planned.key) === true,
       )
 
-      // Each profile kept measured once.
+      // Each profile kept measured once: the Durée ones (what « Jeu prêt » waits for), kept, then the
+      // difficulty and style ones. Death Link has Standard's count: death link changes no location.
       const equals = equalsOf(refined, true)
-      const others = PROFILE_IDS.filter((id) => id !== 'standard' && !equals.has(id))
+      const others = PROFILE_IDS.filter((id) => id !== 'standard' && id !== 'deathlink' && !equals.has(id))
+      const first = others.filter((id) => MEASURED_PROFILES.has(id))
+      const later = others.filter((id) => !MEASURED_PROFILES.has(id))
       total = done + others.length
-      const measures: Partial<Record<ProfileId, PlayerMeasure>> = { standard }
-      const finals = await settleAll(others.map((id) => measure(refined[id], id)))
-      others.forEach((id, i) => {
-        measures[id] = finals[i]
-      })
+      const measures: Partial<Record<ProfileId, PlayerMeasure>> = { standard, deathlink: standard }
+      const measureAll = async (ids: readonly ProfileId[]): Promise<void> => {
+        const finals = await settleAll(ids.map((id) => measure(refined[id], id)))
+        ids.forEach((id, i) => {
+          const final = finals[i]
+          if (final?.error) {
+            ctx.log.debug('profiles: a profile could not be measured', { game, id, code: final.error.code })
+          }
+          measures[id] = final
+        })
+      }
+      await measureAll(first)
+      const lengths = assemble(game, refined, measures, true)
+      await keep(key, lengths)
+      onKept?.(lengths)
 
+      await measureAll(later)
       const profiles = assemble(game, refined, measures, true)
-      await keep(key, profiles)
+      if (later.length > 0) await keep(key, profiles)
       task.progress('done', 100)
       return profiles
     },
@@ -735,10 +810,13 @@ export function createProfiles(ctx: CoreContext, deps: ProfilesDeps): Profiles {
 
     async profileYaml(game, profile, playerName) {
       const { key, profiles } = await current(game)
-      const made = profileFor(profiles, profile)
+      const found = profileFor(profiles, profile)
+      // A profile that does not generate with this game: Standard instead, said.
+      const unavailable = found?.error !== undefined && found.error !== null
+      const made = unavailable ? profileFor(profiles, 'standard') : found
       const id = made?.id ?? 'standard'
       const text = yamlOf(key.schema, made?.changes ?? [], id, playerName)
-      return { profile: id, measured: profiles.measured, text }
+      return { profile: id, measured: profiles.measured, unavailable, text }
     },
 
     async cachedCounts(games) {

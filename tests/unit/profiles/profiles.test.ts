@@ -431,7 +431,8 @@ describe('refined profiles', () => {
     const measurer = fakeMeasurer(200)
     const refined = await profilesWith(measurer).refine(HK, taskHandle().handle)
 
-    // Nothing moves the count: every size profile is Standard; Death Link alone differs, measured once.
+    // Nothing moves the count: every size profile is Standard; Death Link alone differs, with
+    // Standard's count (death link changes no location): nothing more to measure.
     expect(refined).toMatchObject({
       game: HK,
       measured: true,
@@ -440,9 +441,9 @@ describe('refined profiles', () => {
         { id: 'deathlink', changes: [{ key: 'DeathLink', from: false, to: true }], checks: 200 },
       ],
     })
-    expect(measurer.calls).toHaveLength(14)
+    expect(measurer.calls).toHaveLength(13)
     const defaults = new Map(optionsOf(hk).map((option) => [option.key, option.default]))
-    const changedKeys = measurer.calls.slice(1, 13).map((call) => {
+    const changedKeys = measurer.calls.slice(1).map((call) => {
       const section = sectionOf(call.yamlText, HK)
       return Object.keys(section).filter(
         (key) => JSON.stringify(section[key]) !== JSON.stringify(defaults.get(key)),
@@ -619,6 +620,44 @@ describe('the twelve profiles', () => {
     }
   })
 
+  it('Difficile leaves any logic alone but a combat logic, and moves the difficulties named so', () => {
+    // Named as the worlds that have them, outside the fixtures: their harder logic is tricks.
+    const base = optionsOf(schema(ASH)).find(
+      (one) => one.key === 'golden_feather_progression',
+    ) as OptionSchema
+    const choice = (key: string, choices: string[], value: string): OptionSchema => ({
+      ...base,
+      key,
+      choices,
+      default: value,
+    })
+    const synthetic: GameSchema = {
+      ...schema(ASH),
+      game: 'Synthetic',
+      groups: [
+        {
+          name: 'Logic',
+          options: [
+            // A Hat in Time, Celeste.
+            choice('logic_difficulty', ['normal', 'moderate', 'hard', 'expert'], 'normal'),
+            // The Messenger.
+            choice('logic_level', ['normal', 'hard', 'challenging'], 'normal'),
+            choice('LogicDifficulty', ['normal', 'hard'], 'normal'),
+            choice('combat_logic', ['easy', 'normal', 'hard'], 'normal'),
+            choice('boss_difficulty', ['easy', 'normal', 'hard'], 'normal'),
+            choice('enemy_health', ['easy', 'normal', 'hard'], 'normal'),
+          ],
+        },
+      ],
+    }
+    const hard = changesOf(heuristicProfiles(synthetic), 'hard')
+    expect(hard).toEqual({ combat_logic: 'hard', boss_difficulty: 'hard', enemy_health: 'hard' })
+    for (const key of ['logic_difficulty', 'logic_level', 'LogicDifficulty']) {
+      expect(hard, key).not.toHaveProperty(key)
+    }
+    expect(changesOf(heuristicProfiles(synthetic), 'marathon')).not.toHaveProperty('logic_difficulty')
+  })
+
   it('Facile takes the easiest known choices and turns the traps off; Zen only turns the traps off', () => {
     const all = fixtures()
     const alttp = heuristicProfiles(all.get('A Link to the Past') as GameSchema)
@@ -652,7 +691,7 @@ describe('the twelve profiles', () => {
     }
   })
 
-  it('Chaos raises every trap it can to its most, and nothing else', () => {
+  it('Chaos raises the traps: shares to their most, counts halfway there, never how hard they hit', () => {
     const all = fixtures()
     const chaos = (game: string): Record<string, unknown> =>
       givenChanges(heuristicProfiles(all.get(game) as GameSchema), 'chaos')
@@ -661,17 +700,57 @@ describe('the twelve profiles', () => {
     expect(chaos(SDV)).toEqual({ trap_difficulty: 'nightmare' })
     expect(chaos(WITNESS)).toEqual({ trap_percentage: 100 })
     expect(chaos('Timespinner')).toEqual({ trap_chance: 100 })
-    expect(chaos('Factorio')).toMatchObject({ attack_traps: 25, evolution_traps: 10, teleport_traps: 25 })
+    // Factorio: each count of traps halfway from its default (0) to its most (25, 10); the increase of
+    // an evolution trap is how hard it hits: it stays at 10.
+    expect(chaos('Factorio')).toEqual({
+      attack_traps: 13,
+      evolution_traps: 5,
+      teleport_traps: 13,
+      grenade_traps: 13,
+      cluster_grenade_traps: 13,
+      artillery_traps: 13,
+      atomic_rocket_traps: 13,
+      atomic_cliff_remover_traps: 13,
+      inventory_spill_traps: 13,
+    })
+    // Jak and Daxter: halfway (50 of 100 cells, 1000 of 2000 bundles), the duration of a trap stays.
+    expect(chaos('Jak and Daxter: The Precursor Legacy')).toEqual({
+      filler_power_cells_replaced_with_traps: 50,
+      filler_orb_bundles_replaced_with_traps: 1000,
+    })
+    // A share goes to its most.
+    expect(chaos('A Link to the Past')).toEqual({ beemizer_trap_chance: 100 })
     // A choice of what the traps look like is not an amount: it stays.
     expect(chaos(OOT)).not.toHaveProperty('ice_trap_appearance')
     for (const [game, gameSchema] of all) {
       const options = new Map(optionsOf(gameSchema).map((option) => [option.key, option]))
       for (const change of given(heuristicProfiles(gameSchema), 'chaos').changes) {
         expect(change.key, game).toMatch(/trap/i)
+        expect(snakeKey(change.key), game).not.toMatch(
+          /_(?:increase|duration|strength|intensity|damage)|link/,
+        )
         const option = options.get(change.key)
-        if (option?.range) expect(change.to, `${game} ${change.key}`).toBe(option.range.max)
+        if (option?.range && /percentage|chance|rate/.test(change.key)) {
+          expect(change.to, `${game} ${change.key}`).toBe(option.range.max)
+        }
       }
     }
+    // A trap link (traps shared with the other players, like death link) stays as it is.
+    const linked: GameSchema = {
+      ...schema(ASH),
+      groups: [
+        {
+          name: 'Traps',
+          options: [
+            {
+              ...optionsOf(schema(WITNESS)).find((one) => one.key === 'death_link'),
+              key: 'trap_link',
+            } as OptionSchema,
+          ],
+        },
+      ],
+    }
+    expect(heuristicProfiles(linked).equals?.chaos).toBe('standard')
     // A Short Hike has no trap: Chaos is Standard.
     expect(heuristicProfiles(schema(ASH)).equals?.chaos).toBe('standard')
   })
@@ -779,6 +858,77 @@ describe('the twelve profiles', () => {
     )
   })
 
+  it('keeps the Durée profiles first, then completes them with the difficulty and style counts', async () => {
+    // The Witness: Zen (no trap, Facile as well) and Chaos are measured after the rest.
+    const held: (() => void)[] = []
+    const later = /ArchipelaGOAT · (?:Zen|Chaos|Facile|Difficile)$/m
+    const measurer = fakeMeasurer(100, [['shuffle_symbols', false, -50]])
+    const descriptions: string[] = []
+    const profiles = profilesWith({
+      measureDoc: (input) => {
+        descriptions.push(/description: (.*)$/m.exec(input.yamlText)?.[1] ?? '')
+        if (!later.test(input.yamlText)) return measurer.measureDoc(input)
+        return new Promise((resolve) => held.push(() => void measurer.measureDoc(input).then(resolve)))
+      },
+    })
+    const kept: GameProfiles[] = []
+    const refined = profiles.refine(WITNESS, taskHandle().handle, 'background', (lengths) =>
+      kept.push(lengths),
+    )
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    // Kept already: the Durée profiles measured, the others not yet; Death Link has Standard's count.
+    expect(kept).toHaveLength(1)
+    const first = kept[0] as GameProfiles
+    expect(first.measured).toBe(true)
+    expect(profileOf(first, 'discovery').checks).toBe(50)
+    expect(profileOf(first, 'deathlink').checks).toBe(100)
+    expect(profileOf(first, 'zen').checks).toBeNull()
+    expect(profileOf(first, 'chaos').checks).toBeNull()
+    expect(await profiles.get(WITNESS)).toEqual(first)
+    expect((await profiles.cachedCounts([WITNESS])).get(WITNESS)).not.toHaveProperty('zen')
+    // Death Link is never measured.
+    expect(descriptions).not.toContain('ArchipelaGOAT · Death Link')
+
+    for (const release of held) release()
+    const done = await refined
+    expect(profileOf(done, 'zen').checks).toBe(100)
+    expect(profileOf(done, 'chaos').checks).toBe(100)
+    expect(await profiles.get(WITNESS)).toEqual(done)
+    expect((await profiles.cachedCounts([WITNESS])).get(WITNESS)).toMatchObject({
+      zen: 100,
+      chaos: 100,
+      deathlink: 100,
+    })
+  })
+
+  it('a profile whose measure fails keeps its error, and gives Standard', async () => {
+    const measurer = fakeMeasurer(100)
+    const profiles = profilesWith({
+      measureDoc: (input) =>
+        input.yamlText.includes('ArchipelaGOAT · Chaos')
+          ? Promise.resolve({ checks: null, range: null, error: { code: 'GENERATION_FAILED' } })
+          : measurer.measureDoc(input),
+    })
+    const refined = await profiles.refine(WITNESS, taskHandle().handle)
+    expect(profileOf(refined, 'chaos')).toMatchObject({
+      checks: null,
+      error: { code: 'GENERATION_FAILED' },
+    })
+    expect(profileOf(refined, 'standard')).not.toHaveProperty('error')
+    // Kept with its error: read again from disk.
+    expect(profileOf(await profilesWith(measurer).get(WITNESS), 'chaos').error).toMatchObject({
+      code: 'GENERATION_FAILED',
+    })
+    const chaos = await profiles.profileYaml(WITNESS, 'chaos', 'Tristan')
+    expect(chaos).toEqual({
+      profile: 'standard',
+      measured: true,
+      unavailable: true,
+      text: await profiles.yamlFor(WITNESS, 'standard', 'Tristan'),
+    })
+    expect((await profiles.profileYaml(WITNESS, 'zen', 'Tristan')).unavailable).toBe(false)
+  })
+
   it('aim takes the biggest effects first, never overshoots, and gets as close as it can', () => {
     const single = (key: string, checks: number) => ({ change: { key, from: 0, to: 1 }, checks })
     // 100 → 40 (b), c would go under 20, a brings it to 30.
@@ -801,14 +951,18 @@ describe('the twelve profiles', () => {
     schemas.set('TUNIC', tunic)
     const profiles = profilesWith(fakeMeasurer(100))
     const heuristic = heuristicProfiles(tunic)
-    // TUNIC: Facile, Zen and Soirée rapide only turn the fool traps off, as Découverte does.
-    expect(heuristic.equals).toMatchObject({ easy: 'discovery', zen: 'discovery', quick: 'discovery' })
+    // TUNIC: Soirée rapide only turns the fool traps off, as Découverte does; Facile does as Zen.
+    // Unmeasured, a profile made from the option names alone is never Découverte's twin.
+    expect(heuristic.equals).toMatchObject({ easy: 'zen', quick: 'discovery' })
+    expect(heuristic.equals).not.toHaveProperty('zen')
     const quick = await profiles.profileYaml('TUNIC', 'quick', 'Tristan')
     expect(quick).toEqual({
       profile: 'discovery',
       measured: false,
+      unavailable: false,
       text: await profiles.yamlFor('TUNIC', 'discovery', 'Tristan'),
     })
+    expect((await profiles.profileYaml('TUNIC', 'zen', 'Tristan')).profile).toBe('zen')
     expect(loadYaml11(quick.text).docs[0]).toMatchObject({ description: 'ArchipelaGOAT · Découverte' })
     // A profile kept is itself.
     expect((await profiles.profileYaml('TUNIC', 'chaos', 'Tristan')).profile).toBe('chaos')
@@ -913,6 +1067,7 @@ describe('profile YAMLs', () => {
     expect(await profiles.profileYaml(ASH, 'discovery', 'Tristan')).toEqual({
       profile: 'discovery',
       measured: false,
+      unavailable: false,
       text: await profiles.yamlFor(ASH, 'discovery', 'Tristan'),
     })
     await profiles.refine(ASH, taskHandle().handle)
@@ -923,6 +1078,7 @@ describe('profile YAMLs', () => {
     expect(await profiles.profileYaml(ASH, 'complete', 'Tristan')).toEqual({
       profile: 'standard',
       measured: true,
+      unavailable: false,
       text: await profiles.yamlFor(ASH, 'standard', 'Tristan'),
     })
   })
@@ -1076,7 +1232,8 @@ describe('the profiles service', () => {
         get,
         refine,
         yamlFor: () => Promise.resolve(''),
-        profileYaml: () => Promise.resolve({ profile: 'standard', measured: false, text: '' }),
+        profileYaml: () =>
+          Promise.resolve({ profile: 'standard', measured: false, unavailable: false, text: '' }),
         cachedCounts: () => Promise.resolve(new Map()),
       },
       worlds: { list: () => Promise.resolve(opts.worlds()) },
@@ -1497,6 +1654,36 @@ describe('the profiles service', () => {
     const made = await service.profileYaml(ASH, 'discovery', 'Tristan')
     expect(made).toMatchObject({ profile: 'discovery', measured: true })
     expect(sectionOf(made.text, ASH)).toMatchObject({ sticks: 1, cost_multiplier: 150 })
+  })
+
+  it('a « Jeu prêt » goes on once the Durée profiles are kept; the difficulty and style ones complete them after', async () => {
+    const held: (() => void)[] = []
+    const measurer = fakeMeasurer(100, [['shuffle_symbols', false, -50]])
+    // The lanes of the measures held: they tell their priority when the measurer picks them.
+    const priorities: (MeasurePriority | MeasureLane | undefined)[] = []
+    const service = createProfilesService(core.ctx, {
+      profiles: profilesWith({
+        measureDoc: (input) => {
+          if (!/ArchipelaGOAT · (?:Zen|Chaos)$/m.test(input.yamlText)) return measurer.measureDoc(input)
+          priorities.push(input.priority)
+          return new Promise((resolve) => held.push(() => void measurer.measureDoc(input).then(resolve)))
+        },
+      }),
+      worlds: { list: () => Promise.resolve([]) },
+      worldVersion: () => Promise.resolve('1.0.0'),
+    })
+    const done = new Promise<TaskDone>((resolve) => core.ctx.bus.on('task:done', resolve))
+    const refined = await service.refineNow(WITNESS, readyTask().handle)
+    // Answered while Zen and Chaos are still measured, in the background now.
+    expect(refined.measured).toBe(true)
+    expect(profileOf(refined, 'zen').checks).toBeNull()
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    expect(core.ctx.tasks.list().filter((task) => task.kind === 'profiles')).toHaveLength(1)
+    // Nobody waits for them: back to the background.
+    expect(priorities.map(priorityOf)).toEqual(['background', 'background'])
+    for (const release of held) release()
+    expect(await done).toMatchObject({ kind: 'profiles' })
+    expect(profileOf(await service.get(WITNESS), 'zen').checks).toBe(100)
   })
 
   it('logs a background refinement that fails, without failing anything else', async () => {

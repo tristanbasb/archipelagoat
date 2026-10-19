@@ -156,6 +156,7 @@ function outcome(fields: Partial<ReadyOutcome> = {}): ReadyOutcome {
     playerName: '',
     restartNeeded: false,
     refinementFailed: false,
+    profileUnavailable: false,
     ...fields,
   }
 }
@@ -695,6 +696,72 @@ describe('« Jeu prêt » dialog', () => {
         'Celeste n’a pas pu être mesuré : ce profil Découverte est choisi d’après le seul nom de ses options, sans garantie sur son nombre de checks.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('names the profile group by its heading, offers no profile that does not generate, and says nothing more for a profile delivered as asked', async () => {
+    const twins: GameProfiles = {
+      ...PROFILES,
+      profiles: [
+        ...PROFILES.profiles,
+        {
+          id: 'chaos',
+          changes: [{ key: 'trap_percentage', from: 20, to: 100 }],
+          checks: null,
+          range: null,
+          error: { code: 'GENERATION_FAILED' },
+        },
+      ],
+      equals: { flash: 'discovery' },
+    }
+    const { goat, dialog, user } = await openReady({
+      'ready:prepare': () => plan({ profiles: twins }),
+      'ready:run': () => ({ taskId: `r${goat.inputsOf('ready:run').length}` }),
+    })
+    // The radio group is named by the visible heading.
+    const group = within(dialog).getByRole('radiogroup', { name: 'Profil' })
+    const heading = within(dialog).getByRole('heading', { name: 'Profil' })
+    expect(group).toHaveAttribute('aria-labelledby', heading.id)
+    // A profile that does not generate with the game is not offered.
+    expect(within(group).queryByRole('radio', { name: /^Chaos/ })).toBeNull()
+
+    await user.click(within(group).getByRole('radio', { name: /^Découverte/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Installer et préparer' }))
+    await waitFor(() => expect(goat.inputsOf('ready:run')).toHaveLength(1))
+    goat.emit('task:done', { taskId: 'r1', kind: 'ready', result: outcome({ profile: 'discovery' }) })
+    expect(await within(dialog).findByRole('heading', { name: `Prêt${NB}!` })).toBeInTheDocument()
+    // Delivered as asked: nothing more to say.
+    expect(within(dialog).queryByText(/Identique à/)).toBeNull()
+  })
+
+  it('the end screen says « Identique à » when the profile asked is another one’s twin', async () => {
+    const { goat, dialog, user } = await openReady()
+    await user.click(within(dialog).getByRole('radio', { name: /^Complet/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Installer et préparer' }))
+    await waitFor(() => expect(goat.inputsOf('ready:run')).toMatchObject([{ profile: 'complete' }]))
+    goat.emit('task:done', { taskId: 'r1', kind: 'ready', result: outcome({ profile: 'standard' }) })
+    expect(await within(dialog).findByRole('heading', { name: `Prêt${NB}!` })).toBeInTheDocument()
+    expect(within(dialog).getByText('Identique à Standard pour ce jeu')).toBeInTheDocument()
+  })
+
+  it('the end screen says when the profile asked does not generate with the game, Standard made instead', async () => {
+    const { goat, dialog, user } = await openReady()
+    await user.click(within(dialog).getByRole('radio', { name: /^Complet/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Installer et préparer' }))
+    await waitFor(() => expect(goat.inputsOf('ready:run')).toHaveLength(1))
+    goat.emit('task:done', {
+      taskId: 'r1',
+      kind: 'ready',
+      result: outcome({ profile: 'standard', profileUnavailable: true }),
+    })
+    expect(await within(dialog).findByRole('heading', { name: `Prêt${NB}!` })).toBeInTheDocument()
+    const notes = within(dialog).getByRole('region', { name: 'À savoir' })
+    expect(within(notes).getByText('Ce profil ne génère pas avec ce jeu')).toBeInTheDocument()
+    expect(
+      within(notes).getByText(
+        'Le profil Complet n’a pas pu être généré avec Celeste : c’est le profil Standard qui a été préparé.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Identique à/)).toBeNull()
   })
 
   it('the end screen says the name the YAML was added as when the session had that player already', async () => {
