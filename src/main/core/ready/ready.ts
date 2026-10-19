@@ -3,7 +3,8 @@
 // catalog, its trust, its profiles, the sessions being prepared, what to know). `run` then goes
 // through the steps: the world installed as the worlds screen does it (prepare then confirm), unless it
 // is a core world or installed already and not updated; the templates regenerated when the game has
-// none of its own; the profile's YAML (Découverte and Complet once the game is refined), measured once;
+// none of its own; the profile's YAML (once the game is refined for a profile whose size comes from
+// measures: Éclair, Découverte, Long, Complet, Soirée rapide, Marathon), measured once;
 // its validation; its delivery. Each step done is kept with the plan: a run that fails or is cancelled
 // is run again from the first step not done (a world installed stays installed), and a plan delivered
 // answers its outcome again.
@@ -11,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { isNewerVersion } from '@shared/catalog'
 import { AppError } from '@shared/errors'
 import { PLAYER_NAME_MAX } from '@shared/ipc/app'
+import { MEASURED_PROFILES } from '@shared/profiles'
 import type {
   GameProfiles,
   ProfileId,
@@ -86,9 +88,11 @@ export interface Ready {
    * install whose trust needs `trustAccepted` (as the plan tells it, or as the catalog tells it when
    * the world is downloaded), AP_YAML_INVALID for a YAML the validation refuses, PATH_FORBIDDEN for a
    * file the user did not pick; the errors of each step otherwise (a download, an install, the
-   * templates, a destination). A profile left out for being Standard's twin builds Standard. Découverte
-   * and Complet wait for the game's refinement when none is kept (`profile` reports its measures);
-   * one still made from the option names alone afterwards is said (`refinementFailed`).
+   * templates, a destination). A profile left out for being another one's twin builds that one, and
+   * says so (`profile`). A profile whose size comes from measures (MEASURED_PROFILES) waits for the
+   * game's refinement when none is kept (`profile` reports its measures); one still made from the
+   * option names alone afterwards is said (`refinementFailed`). The others are made from the option
+   * names alone and wait for nothing.
    */
   run(input: ReadyRun, task: TaskHandle): Promise<ReadyOutcome>
 }
@@ -139,9 +143,9 @@ interface Pending {
   installedWorld: boolean
   templatesDone: boolean
   /**
-   * The YAML of the profile built (`profile`: Standard for one left out as equal to it) and its checks,
-   * for the profile and the player name asked; whether it is a Découverte or Complet made from the
-   * option names alone.
+   * The YAML of the profile built (`profile`: the one it equals for a profile left out) and its checks,
+   * for the profile and the player name asked; whether it is a profile whose size comes from measures
+   * made from the option names alone.
    */
   yaml: {
     asked: ProfileId
@@ -334,9 +338,10 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
     let { yaml } = pending
     if (yaml?.asked !== input.profile || yaml.playerName !== playerName) {
       task.progress('profile', null)
-      // Découverte and Complet wait for the game's refinement (Ruling 34): from the option names alone,
-      // Hollow Knight's Découverte had 8 checks of Standard's 203. Standard is the defaults.
-      if (input.profile !== 'standard' && !(await deps.profiles.get(game)).measured) {
+      // A profile whose size comes from measures waits for the game's refinement (Ruling 34): from the
+      // option names alone, Hollow Knight's Découverte had 8 checks of Standard's 203. Standard is the
+      // defaults; a difficulty or a style is made from the option names alone whatever the measures.
+      if (MEASURED_PROFILES.has(input.profile) && !(await deps.profiles.get(game)).measured) {
         try {
           await deps.profiles.refineNow(game, within(task, 'profile'))
         } catch (error) {
@@ -347,8 +352,9 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
         task.progress('profile', null)
       }
       // The profile written, its text and whether it is refined, from one read of what is kept: a
-      // profile left out is Standard's twin (Ruling 26), and a heuristic Découverte or Complet is
-      // never delivered without saying so, whatever the refinement did.
+      // profile left out gives the one it equals (Ruling 26), and a profile whose size comes from
+      // measures is never delivered as made from the option names alone without saying so, whatever
+      // the refinement did.
       const made = await deps.profiles.profileYaml(game, input.profile, playerName)
       throwIfCancelled(task.signal)
       // Rejects only when cancelled: a measure that cannot run leaves the count unknown.
@@ -362,7 +368,7 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
         playerName,
         text: made.text,
         checks: measured.checks,
-        refinementFailed: made.profile !== 'standard' && !made.measured,
+        refinementFailed: MEASURED_PROFILES.has(made.profile) && !made.measured,
       }
       pending.yaml = yaml
       pending.validated = false

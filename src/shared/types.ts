@@ -600,8 +600,24 @@ export interface ServerHistory {
   log: string[]
 }
 
-/** The three ways to play a game that the profiles offer (spec §2.3). */
-export type ProfileId = 'discovery' | 'standard' | 'complete'
+/**
+ * The ways to play a game that the profiles offer (spec §2.3, §3.6), in three families: Durée
+ * (`flash`, `discovery`, `standard`, `long`, `complete`), Difficulté (`easy`, `hard`) and Style (`zen`,
+ * `chaos`, `deathlink`, `quick`, `marathon`). Their order and families: `@shared/profiles`.
+ */
+export type ProfileId =
+  | 'flash'
+  | 'discovery'
+  | 'standard'
+  | 'long'
+  | 'complete'
+  | 'easy'
+  | 'hard'
+  | 'zen'
+  | 'chaos'
+  | 'deathlink'
+  | 'quick'
+  | 'marathon'
 
 /** The checks of each profile of a game, for the profiles that are known. */
 export type ProfileCounts = Partial<Record<ProfileId, number>>
@@ -675,13 +691,16 @@ export interface GameProfile {
 }
 
 /**
- * The profiles of a game, Découverte, Standard and Complet in that order, a profile equal to Standard
- * left out. `measured`: refined by measures, else built from the names and kinds of the options alone.
+ * The profiles of a game, in the order of `PROFILE_IDS`, a profile equal to Standard or to another
+ * one left out. `measured`: refined by measures, else built from the names and kinds of the options
+ * alone. `equals`: each profile left out → the profile it equals, which choosing it delivers (Ruling
+ * 26); without it, a profile left out is Standard's twin.
  */
 export interface GameProfiles {
   game: string
   profiles: GameProfile[]
   measured: boolean
+  equals?: Partial<Record<ProfileId, ProfileId>>
 }
 
 /**
@@ -743,8 +762,9 @@ export interface ReadyOutcome {
   /** The run installed a world while Archipelago programs run: they see it once restarted. */
   restartNeeded: boolean
   /**
-   * Découverte or Complet as made from the option names alone: the refinement it waited for failed (a
-   * ROM missing, a generation error) or does not hold for the game's world version and option schema
+   * A profile whose size comes from measures (Éclair, Découverte, Long, Complet, Soirée rapide,
+   * Marathon) as made from the option names alone: the refinement it waited for failed (a ROM
+   * missing, a generation error) or does not hold for the game's world version and option schema
    * (Ruling 34).
    */
   refinementFailed: boolean

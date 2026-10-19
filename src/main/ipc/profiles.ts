@@ -1,4 +1,4 @@
-// profiles:* handlers: the Découverte, Standard and Complet profiles of a game.
+// profiles:* handlers: the profiles of a game (Éclair to Marathon).
 import type { ServiceContainer } from '@main/services/registry'
 // The `profiles` entry of Services (the service file is loaded by import.meta.glob at run time).
 import type {} from '@main/services/profiles.service'

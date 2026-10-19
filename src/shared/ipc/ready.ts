@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import type { ReadyDestination, ReadyPlan, TaskRef } from '../types'
+import { PROFILE_IDS } from '../profiles'
+import type { ProfileId, ReadyDestination, ReadyPlan, TaskRef } from '../types'
 import { PLAYER_NAME_MAX } from './app'
 import { channel, nonEmpty } from './contract'
 
@@ -12,7 +13,7 @@ const ReadyDestinationSchema = z.discriminatedUnion('kind', [
 
 export const ReadyRunSchema = z.strictObject({
   planId: nonEmpty,
-  profile: z.enum(['discovery', 'standard', 'complete']),
+  profile: z.enum(PROFILE_IDS as [ProfileId, ...ProfileId[]]),
   /** Empty: the YAML is named `Player{number}`. */
   playerName: z.string().trim().max(PLAYER_NAME_MAX),
   destination: ReadyDestinationSchema,

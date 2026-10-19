@@ -1,14 +1,20 @@
-// Profiles (spec §3.6): three ways to play a game, built from its option schema. Standard is the
-// defaults with death link off. Découverte also turns the options that tell the size (balancing's
-// candidates) toward fewer checks, the difficulty options to the easiest choice they are known to
-// have, and the traps off; Complet turns the size options toward more checks and leaves the rest.
+// Profiles (spec §3.6): twelve ways to play a game, built from its option schema, in three families.
+// Durée: Éclair, Découverte, Standard, Long and Complet turn the options that tell the size
+// (balancing's candidates) toward fewer or more checks; Standard is the defaults with death link off.
+// Difficulté: Facile and Difficile keep Standard's size and give the difficulty options the easiest or
+// the hardest choice they are known to have (never a glitch nor a trick), Facile turning the traps
+// off. Style: Zen (no trap), Chaos (every trap at its most), Death Link (the only one with death link
+// on), Soirée rapide (Découverte's size, Facile) and Marathon (Complet's size, Difficile). Découverte
+// also takes the easiest difficulty and turns the traps off, as it always did.
 // They come first from the names and kinds of the options alone (`heuristicProfiles`): only the
 // options whose name tells the size are turned then, never a numeric range that does not say what it
 // counts (a price, a cap, a multiplier). Then from measures (`refine`, in the background): Standard,
-// each of the first twelve size options alone (numeric ranges included), then each profile. Only the
-// size changes whose measured effect goes the right way are kept, Découverte aiming at 50 to 60 % of
-// Standard's checks. A refined game is kept in `dataRoot/profiles/<file-safe game>.json` for its
-// world version and option schema. A profile equal to Standard is left out.
+// each of the first twelve size options alone toward fewer and toward more checks (numeric ranges
+// included), then each profile once. Only the size changes whose measured effect goes the right way
+// are kept: Éclair aims at 20 to 30 % of Standard's checks, Découverte at 50 to 60 %, Long at 140 to
+// 160 %, Complet takes them all. A refined game is kept in `dataRoot/profiles/<file-safe game>.json`
+// for its world version and option schema. A profile equal to Standard, or to a profile before it, is
+// left out: choosing it gives the profile it equals.
 import { createHash } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
@@ -16,6 +22,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { TOGGLE_OFF } from '@shared/data/ap-constants'
 import { AppError, type AppErrorData } from '@shared/errors'
+import { PROFILE_IDS } from '@shared/profiles'
 import { applyPreset, docFromSchema } from '@shared/studio-model'
 import type {
   GameProfile,
@@ -46,38 +53,122 @@ import { fileSafeName } from '../yaml/template-parser'
 import { validatePlayerDocs } from '../yaml/validate'
 import { renderPlayerYaml } from '../yaml/writer'
 
-const PROFILE_IDS: readonly ProfileId[] = ['discovery', 'standard', 'complete']
 /** The names the YAML's description gives the profiles (`ArchipelaGOAT · Découverte`). */
 const PROFILE_NAMES: Record<ProfileId, string> = {
+  flash: 'Éclair',
   discovery: 'Découverte',
   standard: 'Standard',
+  long: 'Long',
   complete: 'Complet',
+  easy: 'Facile',
+  hard: 'Difficile',
+  zen: 'Zen',
+  chaos: 'Chaos',
+  deathlink: 'Death Link',
+  quick: 'Soirée rapide',
+  marathon: 'Marathon',
 }
+/**
+ * The order a profile is compared in to tell whether it equals another one: Standard, Découverte and
+ * Complet first (Éclair that cannot go under Découverte is Découverte), then the other sizes, Zen
+ * before Facile (a Facile that only turns the traps off is Zen), the rest. A profile equal to one
+ * before it is left out, for that one.
+ */
+const DEDUPE_ORDER: readonly ProfileId[] = [
+  'standard',
+  'discovery',
+  'complete',
+  'flash',
+  'long',
+  'zen',
+  'easy',
+  'hard',
+  'chaos',
+  'deathlink',
+  'quick',
+  'marathon',
+]
+/** The profiles whose size options go toward fewer checks, and those toward more. */
+const FEWER: ReadonlySet<ProfileId> = new Set<ProfileId>(['flash', 'discovery', 'quick'])
+const MORE: ReadonlySet<ProfileId> = new Set<ProfileId>(['long', 'complete', 'marathon'])
+/** The share of Standard's checks a profile aims at once refined, among the size changes measured alone. */
+export const AIMS = {
+  flash: { min: 0.2, max: 0.3 },
+  discovery: { min: 0.5, max: 0.6 },
+  long: { min: 1.4, max: 1.6 },
+} as const satisfies Partial<Record<ProfileId, Share>>
+/**
+ * Before they are measured, Éclair and Long are kept even when they equal another profile (Découverte,
+ * Complet): the measures make them differ, and « Jeu prêt » waits for them.
+ */
+const AIMED: ReadonlySet<ProfileId> = new Set<ProfileId>(['flash', 'long'])
 /** The name of a YAML when the settings have none: Archipelago numbers the players. */
 const DEFAULT_NAME = 'Player{number}'
-/** The share of Standard's checks Découverte aims at. */
-const DISCOVERY_SHARE = { min: 0.5, max: 0.6 }
 /** The size options measured alone when a game is refined. */
 const MAX_CANDIDATES = 12
 /** Where the bar of a refinement stands once every measure is done. */
 const MEASURED_PERCENT = 95
 
-/** The choices Découverte gives a difficulty option, the first one it has (spec §3.6). */
+/** The choices Facile (and Découverte) gives a difficulty option, the first one it has (spec §3.6). */
 const EASY_CHOICES = ['easy', 'casual', 'beginner', 'normal', 'none', 'off', 'no_glitches', 'vanilla']
-/** The difficulty options, on snake_case keys: `*difficulty*`, `logic*`, `*glitch*`, `*trick*`. */
-const DIFFICULTY_NAMES: readonly RegExp[] = [/difficulty/, /^logic/, /glitch/, /trick/]
+/** The choices Difficile gives a difficulty option, the first one it has: the hardest known. */
+const HARD_CHOICES = [
+  'nightmare',
+  'hell',
+  'insane',
+  'extreme',
+  'master',
+  'very_hard',
+  'expert',
+  'hard',
+  'difficult',
+]
+/**
+ * The difficulty options, on snake_case keys: `*difficulty*`, `logic*`, `*glitch*`, `*trick*`, and the
+ * few combat and item pool settings worlds name alike (`fight_logic`, `enemy_health`, `item_pool`…).
+ */
+const DIFFICULTY_NAMES: readonly RegExp[] = [
+  /difficulty/,
+  /^logic/,
+  /glitch/,
+  /trick/,
+  /(?:^|_)fight_logic$/,
+  /^enemy_(?:health|damage)$/,
+  /^item_(?:pool|functionality)$/,
+]
+/** The options whose harder choices turn on glitches or tricks: Difficile never touches them. */
+const GLITCH_NAME = /glitch|trick/
+/** A choice that leaves the logic: glitches (not `glitchless`), tricks, no logic, out of logic. */
+const GLITCH_CHOICE = /glitch(?!less)|trick|no_logic|out_of_logic|^ool$|sequence_break/
 const TRAP_NAME = /trap/
+/** The choices of a trap option that turn the traps off, besides `off` and the like. */
+const NO_TRAP_CHOICES = ['no_traps', 'no_trap', 'notraps']
+/** The choices Chaos gives a trap option, the first one it has: the most traps. */
+const CHAOS_CHOICES = ['onslaught', 'nightmare', 'extreme', 'mayhem', 'chaos', 'many', 'hell', 'insane']
 const DEATH_LINK = 'death_link'
+
+/** A share of Standard's checks: [min, max] × them. */
+export interface Share {
+  min: number
+  max: number
+}
 
 // --- the changes of each profile ---------------------------------------------------------------------
 
 const isRangeKind = (option: OptionSchema): boolean =>
   option.kind === 'range' || option.kind === 'named-range'
 
+const isChoiceKind = (option: OptionSchema): boolean =>
+  option.kind === 'choice' || option.kind === 'text-choice'
+
 const sameValue = (a: unknown, b: unknown): boolean =>
   typeof a === 'string' && typeof b === 'string'
     ? a.toLowerCase() === b.toLowerCase()
     : isDeepStrictEqual(a, b)
+
+/** The choice of `option` named `name`, whatever its case; undefined if none. */
+const choiceNamed = (option: OptionSchema, name: string): string | undefined =>
+  option.choices.find((choice) => choice.toLowerCase() === name)
 
 /** The value that turns `option` off: false, 0, or its `off` (or `none`…) choice; undefined if none. */
 function offValue(option: OptionSchema): unknown {
@@ -88,27 +179,77 @@ function offValue(option: OptionSchema): unknown {
       (range !== null && range.min <= 0 && range.max >= 0) || Object.values(option.specialNames).includes(0)
     return zero ? 0 : undefined
   }
-  if (option.kind === 'choice' || option.kind === 'text-choice') {
-    return option.choices.find((choice) => TOGGLE_OFF.has(choice.toLowerCase()))
+  if (isChoiceKind(option)) return option.choices.find((choice) => TOGGLE_OFF.has(choice.toLowerCase()))
+  return undefined
+}
+
+/** The value that turns `option` on: true, or its `on` (`true`) choice; undefined if none. */
+function onValue(option: OptionSchema): unknown {
+  if (option.kind === 'toggle') return true
+  if (isChoiceKind(option)) return choiceNamed(option, 'on') ?? choiceNamed(option, 'true')
+  return undefined
+}
+
+/** The value that turns a trap option off: its off value, else a `no_traps` choice; undefined if none. */
+function trapOffValue(option: OptionSchema): unknown {
+  const off = offValue(option)
+  if (off !== undefined || !isChoiceKind(option)) return off
+  return firstKnown(option, NO_TRAP_CHOICES)
+}
+
+/**
+ * The value that gives a trap option the most traps (Chaos): on for a toggle, the top of a range, the
+ * first of CHAOS_CHOICES it has, else the last choice of one that can be turned off (a scale of
+ * amounts); undefined for anything else (a list, a dict, a choice of what traps look like).
+ */
+function trapMaxValue(option: OptionSchema): unknown {
+  if (option.kind === 'toggle') return true
+  if (isRangeKind(option)) return option.range?.max
+  if (!isChoiceKind(option)) return undefined
+  return (
+    firstKnown(option, CHAOS_CHOICES) ??
+    (trapOffValue(option) === undefined ? undefined : option.choices.at(-1))
+  )
+}
+
+/**
+ * The first of `names` that `option` has and `allowed` lets through: a choice, or the number of a
+ * special name of a range; undefined when it has none of them.
+ */
+function firstKnown(
+  option: OptionSchema,
+  names: readonly string[],
+  allowed: (name: string) => boolean = () => true,
+): unknown {
+  for (const name of names) {
+    if (!allowed(name)) continue
+    if (isRangeKind(option)) {
+      if (Object.hasOwn(option.specialNames, name)) return option.specialNames[name]
+    } else if (isChoiceKind(option)) {
+      const found = choiceNamed(option, name)
+      if (found !== undefined) return found
+    }
   }
   return undefined
 }
 
 /**
- * The easiest choice Découverte knows that `option` has, in the order of EASY_CHOICES (off for a
- * toggle, the number of a special name for a range); undefined when it has none of them.
+ * The easiest choice Facile knows that `option` has, in the order of EASY_CHOICES (off for a toggle,
+ * the number of a special name for a range); undefined when it has none of them.
  */
 function easiestValue(option: OptionSchema): unknown {
-  if (option.kind === 'toggle') return false
-  for (const easy of EASY_CHOICES) {
-    if (isRangeKind(option)) {
-      if (Object.hasOwn(option.specialNames, easy)) return option.specialNames[easy]
-    } else if (option.kind === 'choice' || option.kind === 'text-choice') {
-      const found = option.choices.find((choice) => choice.toLowerCase() === easy)
-      if (found !== undefined) return found
-    }
-  }
-  return undefined
+  return option.kind === 'toggle' ? false : firstKnown(option, EASY_CHOICES)
+}
+
+/**
+ * The hardest choice Difficile knows that `option` has, in the order of HARD_CHOICES, never one that
+ * leaves the logic. Undefined, and the option stays at its default, for a toggle (on is not known to
+ * be harder), an option about glitches or tricks (its harder choices turn them on), or one with none
+ * of them.
+ */
+function hardestValue(option: OptionSchema): unknown {
+  if (option.kind === 'toggle' || GLITCH_NAME.test(snakeKey(option.key))) return undefined
+  return firstKnown(option, HARD_CHOICES, (name) => !GLITCH_CHOICE.test(name))
 }
 
 /** True when Archipelago takes `value` for the option `key` (validatePlayerDocs finds no error). */
@@ -137,50 +278,66 @@ interface Planned {
   size: 'named' | 'range' | null
 }
 
+/**
+ * The value each profile gives an option that is not for the size: death link (on in Death Link only,
+ * off everywhere else), a trap, a difficulty. Null for any other option; empty for a common one, which
+ * no profile touches.
+ */
+function styleValues(option: OptionSchema): Partial<Record<ProfileId, unknown>> | null {
+  const name = snakeKey(option.key)
+  if (name === DEATH_LINK) {
+    const off = offValue(option)
+    return Object.fromEntries(PROFILE_IDS.map((id) => [id, id === 'deathlink' ? onValue(option) : off]))
+  }
+  if (isCommon(name)) return {}
+  const difficulty = DIFFICULTY_NAMES.some((pattern) => pattern.test(name))
+  if (TRAP_NAME.test(name)) {
+    const easiest = difficulty ? easiestValue(option) : undefined
+    const off = trapOffValue(option) ?? easiest
+    return {
+      // Découverte as it always was: off, else the easiest choice of a trap difficulty.
+      discovery: offValue(option) ?? easiest,
+      easy: off,
+      quick: off,
+      zen: trapOffValue(option),
+      chaos: trapMaxValue(option),
+    }
+  }
+  if (difficulty) {
+    const easiest = easiestValue(option)
+    const hardest = hardestValue(option)
+    return { discovery: easiest, easy: easiest, quick: easiest, hard: hardest, marathon: hardest }
+  }
+  return null
+}
+
 /** What the profiles may change, option by option in the schema's order. */
 function planOf(schema: GameSchema): Planned[] {
   const size = new Set(sizeCandidates(schema).map((option) => option.key))
   return schema.groups
     .flatMap((group) => group.options)
     .flatMap((option): Planned[] => {
-      const name = snakeKey(option.key)
       // Only a valid value of the schema, and only when it is not the default already.
       const change = (to: unknown): OptionChange | undefined =>
         to === undefined || sameValue(option.default, to) || !isValid(schema, option.key, to)
           ? undefined
           : { key: option.key, from: option.default, to }
-      const planned = (
-        changes: [ProfileId, OptionChange | undefined][],
-        kind: Planned['size'],
-      ): Planned[] => {
-        const made = changes.filter((entry): entry is [ProfileId, OptionChange] => entry[1] !== undefined)
+      const planned = (values: Partial<Record<ProfileId, unknown>>, kind: Planned['size']): Planned[] => {
+        const made = PROFILE_IDS.flatMap((id): [ProfileId, OptionChange][] => {
+          const one = Object.hasOwn(values, id) ? change(values[id]) : undefined
+          return one === undefined ? [] : [[id, one]]
+        })
         return made.length === 0 ? [] : [{ key: option.key, changes: Object.fromEntries(made), size: kind }]
       }
-      if (name === DEATH_LINK) {
-        const off = change(offValue(option))
-        return planned(
-          PROFILE_IDS.map((id) => [id, off]),
-          null,
-        )
-      }
-      // The other options every game has are never touched.
-      if (isCommon(name)) return []
-      const trap = TRAP_NAME.test(name)
-      if (trap && offValue(option) !== undefined) {
-        return planned([['discovery', change(offValue(option))]], null)
-      }
-      if (DIFFICULTY_NAMES.some((pattern) => pattern.test(name))) {
-        return planned([['discovery', change(easiestValue(option))]], null)
-      }
-      // A trap is never turned for the size: Complet would raise it.
-      if (trap || !size.has(option.key)) return []
-      return planned(
-        [
-          ['discovery', change(variantsToward(option, option.default, 'fewer')[0])],
-          ['complete', change(variantsToward(option, option.default, 'more')[0])],
-        ],
-        hasSizeName(option.key) ? 'named' : 'range',
-      )
+      const style = styleValues(option)
+      if (style !== null) return planned(style, null)
+      if (!size.has(option.key)) return []
+      const fewer: unknown = variantsToward(option, option.default, 'fewer')[0]
+      const more: unknown = variantsToward(option, option.default, 'more')[0]
+      const values: Partial<Record<ProfileId, unknown>> = {}
+      for (const id of FEWER) values[id] = fewer
+      for (const id of MORE) values[id] = more
+      return planned(values, hasSizeName(option.key) ? 'named' : 'range')
     })
 }
 
@@ -194,51 +351,75 @@ function changesOf(
       const change = planned.changes[id]
       return change !== undefined && keeps(planned, id) ? [change] : []
     })
-  return { discovery: of('discovery'), standard: of('standard'), complete: of('complete') }
+  return Object.fromEntries(PROFILE_IDS.map((id) => [id, of(id)])) as Record<ProfileId, OptionChange[]>
 }
 
-/** The profiles, Standard always there and each other one only when it differs from it. */
+/**
+ * The profiles left out, each with the profile it equals: in DEDUPE_ORDER, a profile with the same
+ * changes as Standard or as one kept before it (the changes are in the schema's order in each).
+ * Unmeasured, Éclair and Long are left out only for being Standard's twins.
+ */
+function equalsOf(changes: Record<ProfileId, OptionChange[]>, measured: boolean): Map<ProfileId, ProfileId> {
+  const kept: ProfileId[] = []
+  const equals = new Map<ProfileId, ProfileId>()
+  for (const id of DEDUPE_ORDER) {
+    const among = !measured && AIMED.has(id) ? kept.filter((one) => one === 'standard') : kept
+    const twin = among.find((one) => isDeepStrictEqual(changes[one], changes[id]))
+    if (twin === undefined) kept.push(id)
+    else equals.set(id, twin)
+  }
+  return equals
+}
+
+/** The profiles, Standard always there and each other one only when it differs from those before it. */
 function assemble(
   game: string,
   changes: Record<ProfileId, OptionChange[]>,
   measures: Partial<Record<ProfileId, PlayerMeasure>>,
   measured: boolean,
 ): GameProfiles {
-  const profiles = PROFILE_IDS.filter(
-    (id) => id === 'standard' || !isDeepStrictEqual(changes[id], changes.standard),
-  ).map((id): GameProfile => ({
+  const equals = equalsOf(changes, measured)
+  const profiles = PROFILE_IDS.filter((id) => !equals.has(id)).map((id): GameProfile => ({
     id,
     changes: changes[id],
     checks: measures[id]?.checks ?? null,
     range: measures[id]?.range ?? null,
   }))
-  return { game, profiles, measured }
+  return { game, profiles, measured, equals: Object.fromEntries(equals) }
 }
 
 /**
- * The profiles of `schema`'s game from the names and kinds of its options alone, none measured:
- * Standard (death link off), Découverte (the options whose name tells the size toward fewer checks,
- * difficulty to its easiest known choice, traps off) and Complet (those options toward more checks).
+ * The profiles of `schema`'s game from the names and kinds of its options alone, none measured: the
+ * options whose name tells the size toward fewer checks (Éclair, Découverte, Soirée rapide) or more
+ * (Long, Complet, Marathon), the difficulty, trap and death link options as each profile wants them.
  */
 export function heuristicProfiles(schema: GameSchema): GameProfiles {
   const changes = changesOf(planOf(schema), (planned) => planned.size !== 'range')
   return assemble(schema.game, changes, {}, false)
 }
 
+/** A size change measured alone over Standard: the checks it gives. */
+export interface Single {
+  change: OptionChange
+  checks: number
+}
+
 /**
- * The changes toward fewer checks that bring `base` into 50–60 % of it, as their measures add up: the
- * biggest first, none that would go under 50 %, until it is at 60 % or under.
+ * The changes of `useful` that bring `base` checks into `share` of them, as their measures add up:
+ * the biggest effect first, none that would overshoot (under its `min` toward fewer checks, over its
+ * `max` toward more), until the count is in. When they cannot get it there, as close as they can.
  */
-function aimDiscovery(
-  useful: readonly { change: OptionChange; checks: number }[],
-  base: number,
-): Set<string> {
+export function aim(useful: readonly Single[], base: number, share: Share): Set<string> {
+  const low = base * share.min
+  const high = base * share.max
+  const fewer = share.max <= 1
   let expected = base
   const chosen = new Set<string>()
-  for (const { change, checks } of [...useful].sort((a, b) => a.checks - b.checks)) {
-    if (expected <= base * DISCOVERY_SHARE.max) break
+  const biggest = [...useful].sort((a, b) => Math.abs(b.checks - base) - Math.abs(a.checks - base))
+  for (const { change, checks } of biggest) {
+    if (fewer ? expected <= high : expected >= low) break
     const next = expected + checks - base
-    if (next >= base * DISCOVERY_SHARE.min) {
+    if (fewer ? next >= low : next <= high) {
       chosen.add(change.key)
       expected = next
     }
@@ -263,21 +444,28 @@ const errorOf = (data: AppErrorData): AppError =>
 
 // --- the kept profiles -----------------------------------------------------------------------------------
 
+/** The version of what is kept: 1 had three profiles only, and is refined again. */
+export const KEPT_VERSION = 2
+
+const profileIdSchema = z.enum(PROFILE_IDS as [ProfileId, ...ProfileId[]])
+
 /** `dataRoot/profiles/<file-safe game>.json`. A file that does not have this shape is as good as none. */
 const keptSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(KEPT_VERSION),
   game: z.string(),
   worldVersion: z.string().nullable(),
   schemaHash: z.string(),
   refinedAt: z.string(),
   profiles: z.array(
     z.object({
-      id: z.enum(['discovery', 'standard', 'complete']),
+      id: profileIdSchema,
       changes: z.array(z.object({ key: z.string(), from: z.unknown(), to: z.unknown() })),
       checks: z.number().int().nonnegative().nullable(),
       range: z.tuple([z.number(), z.number()]).nullable(),
     }),
   ),
+  /** Each profile left out → the profile it equals. */
+  equals: z.partialRecord(profileIdSchema, profileIdSchema),
 })
 type Kept = z.infer<typeof keptSchema>
 
@@ -303,7 +491,18 @@ const profilesOf = (kept: Kept): GameProfiles => ({
     checks,
     range,
   })),
+  equals: { ...kept.equals },
 })
+
+/**
+ * The profile `id` delivers among `profiles`: itself, else the profile it was left out for (Standard
+ * when the profiles do not say).
+ */
+function profileFor(profiles: GameProfiles, id: ProfileId): GameProfile | undefined {
+  const find = (one: ProfileId): GameProfile | undefined =>
+    profiles.profiles.find((profile) => profile.id === one)
+  return find(id) ?? find(profiles.equals?.[id] ?? 'standard') ?? find('standard')
+}
 
 /** The counts known of the profiles; null when none is. */
 function countsOf(kept: Kept): ProfileCounts | null {
@@ -331,12 +530,12 @@ export interface Profiles {
   /**
    * The player YAML of a profile: `name` (the player's, else `Player{number}`), `description:
    * ArchipelaGOAT · <profile>`, `game`, then every option of the game at its default with the
-   * profile's changes. A profile left out (equal to Standard) writes Standard's options.
+   * profile's changes. A profile left out writes the options of the profile it equals.
    */
   yamlFor(game: string, profile: ProfileId, playerName: string): Promise<string>
   /**
-   * The player YAML of a profile with what it was made from, read at once: the profile written,
-   * Standard (under its own name) for one left out as equal to it (Ruling 26), and whether the
+   * The player YAML of a profile with what it was made from, read at once: the profile written, the
+   * one it equals (under that one's own name) for a profile left out (Ruling 26), and whether the
    * game's profiles are refined for its world version and option schema now.
    */
   profileYaml(game: string, profile: ProfileId, playerName: string): Promise<ProfileYaml>
@@ -422,12 +621,13 @@ export function createProfiles(ctx: CoreContext, deps: ProfilesDeps): Profiles {
 
   async function keep(key: Key, profiles: GameProfiles): Promise<void> {
     const entry: Kept = {
-      version: 1,
+      version: KEPT_VERSION,
       game: profiles.game,
       worldVersion: key.worldVersion,
       schemaHash: key.schemaHash,
       refinedAt: new Date().toISOString(),
       profiles: profiles.profiles,
+      equals: profiles.equals ?? {},
     }
     const name = fileNameOf(profiles.game)
     await writeFileAtomic(path.join(dir, name), JSON.stringify(entry))
@@ -462,8 +662,9 @@ export function createProfiles(ctx: CoreContext, deps: ProfilesDeps): Profiles {
           ),
         )
 
-      // Standard, each single change over it, then the two profiles at most.
-      const total = 1 + singles.length + 2
+      // Standard, each single change over it, then each profile that differs from those before it
+      // (as many as there are profiles at most, until they are known).
+      let total = 1 + singles.length + (PROFILE_IDS.length - 1)
       let done = 0
       const measure = async (over: readonly OptionChange[], id: ProfileId): Promise<PlayerMeasure> => {
         const yamlText = yamlOf(schema, over, id, '')
@@ -493,21 +694,29 @@ export function createProfiles(ctx: CoreContext, deps: ProfilesDeps): Profiles {
         if (checks === null || error !== null) return []
         return (toFewer ? checks < base : checks > base) ? [{ change, toFewer, checks }] : []
       })
-      const chosen = aimDiscovery(
-        useful.filter((single) => single.toFewer),
-        base,
-      )
-      const raising = new Set(useful.filter((single) => !single.toFewer).map((single) => single.change.key))
-      // The changes that are not for the size (death link, difficulty, traps) stay as they are.
+      const lowering = useful.filter((single) => single.toFewer)
+      const raising = useful.filter((single) => !single.toFewer)
+      const discovery = aim(lowering, base, AIMS.discovery)
+      const complete = new Set(raising.map((single) => single.change.key))
+      // The size changes each profile keeps; the others (death link, difficulty, traps) stay as they are.
+      const sizes: Partial<Record<ProfileId, ReadonlySet<string>>> = {
+        flash: aim(lowering, base, AIMS.flash),
+        discovery,
+        quick: discovery,
+        long: aim(raising, base, AIMS.long),
+        complete,
+        marathon: complete,
+      }
       const refined = changesOf(
         plan,
-        (planned, id) => planned.size === null || (id === 'discovery' ? chosen : raising).has(planned.key),
+        (planned, id) => planned.size === null || sizes[id]?.has(planned.key) === true,
       )
 
+      // Each profile kept measured once.
+      const equals = equalsOf(refined, true)
+      const others = PROFILE_IDS.filter((id) => id !== 'standard' && !equals.has(id))
+      total = done + others.length
       const measures: Partial<Record<ProfileId, PlayerMeasure>> = { standard }
-      const others = (['discovery', 'complete'] as const).filter(
-        (id) => !isDeepStrictEqual(refined[id], refined.standard),
-      )
       const finals = await settleAll(others.map((id) => measure(refined[id], id)))
       others.forEach((id, i) => {
         measures[id] = finals[i]
@@ -521,16 +730,12 @@ export function createProfiles(ctx: CoreContext, deps: ProfilesDeps): Profiles {
 
     async yamlFor(game, profile, playerName) {
       const { key, profiles } = await current(game)
-      const changesOf = (id: ProfileId): OptionChange[] | undefined =>
-        profiles.profiles.find((one) => one.id === id)?.changes
-      return yamlOf(key.schema, changesOf(profile) ?? changesOf('standard') ?? [], profile, playerName)
+      return yamlOf(key.schema, profileFor(profiles, profile)?.changes ?? [], profile, playerName)
     },
 
     async profileYaml(game, profile, playerName) {
       const { key, profiles } = await current(game)
-      const made =
-        profiles.profiles.find((one) => one.id === profile) ??
-        profiles.profiles.find((one) => one.id === 'standard')
+      const made = profileFor(profiles, profile)
       const id = made?.id ?? 'standard'
       const text = yamlOf(key.schema, made?.changes ?? [], id, playerName)
       return { profile: id, measured: profiles.measured, text }

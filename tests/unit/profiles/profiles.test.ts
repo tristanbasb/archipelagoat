@@ -2,13 +2,15 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { hasSizeName, sizeCandidates, variantsToward } from '@main/core/checks/balance'
+import { hasSizeName, sizeCandidates, snakeKey, variantsToward } from '@main/core/checks/balance'
 import { createCheckEstimates } from '@main/core/checks/datapackage'
 import type { MeasureInput, MeasureLane, MeasurePriority } from '@main/core/checks/measure'
 import type { Logger } from '@main/core/logger'
 import {
+  aim,
   createProfiles,
   heuristicProfiles,
+  KEPT_VERSION,
   type Profiles,
   type ProfilesDeps,
 } from '@main/core/profiles/profiles'
@@ -23,6 +25,7 @@ import { createIpcRegistry } from '@main/ipc/registry'
 import { createProfilesService } from '@main/services/profiles.service'
 import type { ServiceContainer } from '@main/services/registry'
 import { AppError } from '@shared/errors'
+import { PROFILE_IDS as ALL_PROFILE_IDS } from '@shared/profiles'
 import type {
   GameProfile,
   GameProfiles,
@@ -310,8 +313,11 @@ describe('heuristic profiles', () => {
 
   it('a profile equal to Standard is left out', async () => {
     // Every size option of this game is at its most already: Complet would be Standard.
+    // Unmeasured, Éclair stays besides Découverte, whose size it shares until measures tell them apart.
     const most = onlyOptions(schema(HK), ['progression_balancing', 'accessibility', 'RandomizeDreamers'])
-    expect(heuristicProfiles(most).profiles.map((profile) => profile.id)).toEqual(['discovery', 'standard'])
+    const heuristic = heuristicProfiles(most)
+    expect(heuristic.profiles.map((profile) => profile.id)).toEqual(['flash', 'discovery', 'standard'])
+    expect(heuristic.equals).toMatchObject({ long: 'standard', complete: 'standard', quick: 'discovery' })
 
     // Measured: nothing raises the checks of A Short Hike, so Complet goes.
     const refined = await profilesWith(fakeMeasurer(100, [['goal', 'races', -45]])).refine(
@@ -322,6 +328,19 @@ describe('heuristic profiles', () => {
     expect(profileOf(refined, 'discovery')).toMatchObject({
       changes: [{ key: 'goal', from: 'help_everyone', to: 'races' }],
       checks: 55,
+    })
+    // Éclair cannot go under Découverte: it is Découverte. Every other one is Standard.
+    expect(refined.equals).toEqual({
+      flash: 'discovery',
+      quick: 'discovery',
+      long: 'standard',
+      complete: 'standard',
+      marathon: 'standard',
+      easy: 'standard',
+      hard: 'standard',
+      zen: 'standard',
+      chaos: 'standard',
+      deathlink: 'standard',
     })
   })
 })
@@ -352,6 +371,17 @@ describe('refined profiles', () => {
       measured: true,
       profiles: [
         {
+          // 100 - 60 - 7 - 4: in 20–30 %.
+          id: 'flash',
+          changes: [
+            { key: 'golden_feathers', from: 20, to: 0 },
+            { key: 'sticks', from: 8, to: 1 },
+            { key: 'toy_shovels', from: 5, to: 1 },
+          ],
+          checks: 29,
+          range: null,
+        },
+        {
           id: 'discovery',
           changes: [
             { key: 'goal', from: 'help_everyone', to: 'races' },
@@ -372,10 +402,16 @@ describe('refined profiles', () => {
           range: null,
         },
       ],
+      // Long cannot reach 140 %: it is Complet, everything there is.
+      equals: expect.objectContaining({
+        long: 'complete',
+        quick: 'discovery',
+        marathon: 'complete',
+      }) as unknown,
     })
-    // Standard, the ten single changes of its seven size options, then the two profiles: each player
-    // alone, outside any session, within the caller's task.
-    expect(measurer.calls).toHaveLength(13)
+    // Standard, the ten single changes of its seven size options, then the three profiles: each
+    // player alone, outside any session, within the caller's task.
+    expect(measurer.calls).toHaveLength(14)
     for (const call of measurer.calls) {
       expect(call).toMatchObject({ sessionId: null, game: ASH, task: handle, priority: 'background' })
     }
@@ -395,15 +431,18 @@ describe('refined profiles', () => {
     const measurer = fakeMeasurer(200)
     const refined = await profilesWith(measurer).refine(HK, taskHandle().handle)
 
-    // Nothing moves the count: both profiles are Standard, measured once.
-    expect(refined).toEqual({
+    // Nothing moves the count: every size profile is Standard; Death Link alone differs, measured once.
+    expect(refined).toMatchObject({
       game: HK,
       measured: true,
-      profiles: [{ id: 'standard', changes: [], checks: 200, range: null }],
+      profiles: [
+        { id: 'standard', changes: [], checks: 200, range: null },
+        { id: 'deathlink', changes: [{ key: 'DeathLink', from: false, to: true }], checks: 200 },
+      ],
     })
-    expect(measurer.calls).toHaveLength(13)
+    expect(measurer.calls).toHaveLength(14)
     const defaults = new Map(optionsOf(hk).map((option) => [option.key, option.default]))
-    const changedKeys = measurer.calls.slice(1).map((call) => {
+    const changedKeys = measurer.calls.slice(1, 13).map((call) => {
       const section = sectionOf(call.yamlText, HK)
       return Object.keys(section).filter(
         (key) => JSON.stringify(section[key]) !== JSON.stringify(defaults.get(key)),
@@ -442,6 +481,7 @@ describe('refined profiles', () => {
     ).refine(ASH, taskHandle().handle)
     expect(refined.measured).toBe(true)
     expect(refined.profiles.map((profile) => profile.id)).toEqual(['standard'])
+    expect(refined.equals).toMatchObject({ discovery: 'standard', flash: 'standard' })
   })
 
   it('keeps the range of a profile whose YAML rolls dice', async () => {
@@ -516,6 +556,306 @@ describe('refined profiles', () => {
       worldVersion: () => Promise.resolve(null),
     })
     await expect(offline.get(HK)).rejects.toMatchObject({ code: 'NETWORK_OFFLINE' })
+  })
+})
+
+describe('the twelve profiles', () => {
+  /** Every real 0.6.8 template of the fixtures, by game. */
+  const fixtures = (): Map<string, GameSchema> =>
+    new Map(
+      readdirSync(TEMPLATES)
+        .filter((file) => file.endsWith('.yaml'))
+        .map((file) => {
+          const parsed = parseTemplate(readFileSync(join(TEMPLATES, file), 'utf8'))
+          return [parsed.game, parsed] as const
+        }),
+    )
+
+  /** The profile `id` gives: itself, else the one it was left out for. */
+  function given(profiles: GameProfiles, id: ProfileId): GameProfile {
+    const found = profiles.profiles.find((one) => one.id === id)
+    if (found) return found
+    const twin = profiles.equals?.[id]
+    if (twin === undefined) throw new Error(`${id} is neither kept nor left out`)
+    return profileOf(profiles, twin)
+  }
+  const givenChanges = (profiles: GameProfiles, id: ProfileId): Record<string, unknown> =>
+    Object.fromEntries(given(profiles, id).changes.map((change) => [change.key, change.to]))
+
+  it('every profile is kept or left out for one that is kept, Standard always kept', () => {
+    for (const [game, gameSchema] of fixtures()) {
+      const profiles = heuristicProfiles(gameSchema)
+      const kept = profiles.profiles.map((profile) => profile.id)
+      expect(kept, game).toContain('standard')
+      // In the order they show.
+      expect(kept, game).toEqual(ALL_PROFILE_IDS.filter((id) => kept.includes(id)))
+      for (const id of ALL_PROFILE_IDS) {
+        const twin = profiles.equals?.[id]
+        if (kept.includes(id)) expect(twin, `${game} ${id}`).toBeUndefined()
+        else expect(kept, `${game} ${id} → ${twin}`).toContain(twin)
+      }
+    }
+  })
+
+  it('Difficile takes the hardest known choices and never turns on a glitch, a trick or no logic', () => {
+    const all = fixtures()
+    const of = (game: string): Record<string, unknown> =>
+      givenChanges(heuristicProfiles(all.get(game) as GameSchema), 'hard')
+    expect(of('A Link to the Past')).toEqual({
+      item_pool: 'expert',
+      item_functionality: 'expert',
+      enemy_health: 'expert',
+    })
+    expect(of('Kingdom Hearts 2')).toEqual({ FightLogic: 'hard' })
+    // Ocarina of Time's logic is glitchless already, and its harder choices are glitched or no logic.
+    expect(heuristicProfiles(schema(OOT)).equals?.hard).toBe('standard')
+    for (const [game, gameSchema] of all) {
+      for (const change of given(heuristicProfiles(gameSchema), 'hard').changes) {
+        expect(change.key, game).not.toMatch(/glitch|trick/i)
+        expect(String(change.to), `${game} ${change.key}`).not.toMatch(/glitch|trick|no_logic|out_of_logic/)
+        // Nor a trap: traps are a style.
+        expect(change.key, game).not.toMatch(/trap/i)
+      }
+    }
+  })
+
+  it('Facile takes the easiest known choices and turns the traps off; Zen only turns the traps off', () => {
+    const all = fixtures()
+    const alttp = heuristicProfiles(all.get('A Link to the Past') as GameSchema)
+    expect(givenChanges(alttp, 'easy')).toEqual({
+      item_pool: 'easy',
+      item_functionality: 'easy',
+      enemy_health: 'easy',
+      glitch_boots: false,
+      beemizer_trap_chance: 0,
+    })
+    expect(givenChanges(alttp, 'zen')).toEqual({ beemizer_trap_chance: 0 })
+    // Stardew Valley's traps go to `no_traps` (Découverte keeps its easy trap difficulty, as always).
+    const sdv = heuristicProfiles(schema(SDV))
+    expect(givenChanges(sdv, 'easy')).toEqual({ trap_difficulty: 'no_traps' })
+    expect(givenChanges(sdv, 'zen')).toEqual({ trap_difficulty: 'no_traps' })
+    expect(givenChanges(sdv, 'discovery')).toMatchObject({ trap_difficulty: 'easy' })
+    // Without a difficulty option, Facile is Zen.
+    const witness = heuristicProfiles(schema(WITNESS))
+    expect(givenChanges(witness, 'zen')).toEqual({ trap_percentage: 0 })
+    expect(witness.equals?.easy).toBe('zen')
+    expect(givenChanges(heuristicProfiles(schema(OOT)), 'easy')).toEqual({ junk_ice_traps: 'off' })
+    // Neither changes the size: only difficulty and trap options.
+    for (const [game, gameSchema] of all) {
+      const profiles = heuristicProfiles(gameSchema)
+      for (const change of given(profiles, 'easy').changes) {
+        expect(snakeKey(change.key), `${game} easy`).toMatch(
+          /difficulty|^logic|glitch|trick|trap|fight_logic|^enemy_|^item_(?:pool|functionality)$/,
+        )
+      }
+      for (const change of given(profiles, 'zen').changes) expect(change.key, game).toMatch(/trap/i)
+    }
+  })
+
+  it('Chaos raises every trap it can to its most, and nothing else', () => {
+    const all = fixtures()
+    const chaos = (game: string): Record<string, unknown> =>
+      givenChanges(heuristicProfiles(all.get(game) as GameSchema), 'chaos')
+    expect(chaos(OOT)).toEqual({ junk_ice_traps: 'onslaught' })
+    expect(chaos('TUNIC')).toEqual({ fool_traps: 'onslaught' })
+    expect(chaos(SDV)).toEqual({ trap_difficulty: 'nightmare' })
+    expect(chaos(WITNESS)).toEqual({ trap_percentage: 100 })
+    expect(chaos('Timespinner')).toEqual({ trap_chance: 100 })
+    expect(chaos('Factorio')).toMatchObject({ attack_traps: 25, evolution_traps: 10, teleport_traps: 25 })
+    // A choice of what the traps look like is not an amount: it stays.
+    expect(chaos(OOT)).not.toHaveProperty('ice_trap_appearance')
+    for (const [game, gameSchema] of all) {
+      const options = new Map(optionsOf(gameSchema).map((option) => [option.key, option]))
+      for (const change of given(heuristicProfiles(gameSchema), 'chaos').changes) {
+        expect(change.key, game).toMatch(/trap/i)
+        const option = options.get(change.key)
+        if (option?.range) expect(change.to, `${game} ${change.key}`).toBe(option.range.max)
+      }
+    }
+    // A Short Hike has no trap: Chaos is Standard.
+    expect(heuristicProfiles(schema(ASH)).equals?.chaos).toBe('standard')
+  })
+
+  it('Death Link is the only profile that turns death link on; every other one keeps it off', async () => {
+    const all = fixtures()
+    for (const [game, gameSchema] of all) schemas.set(game, gameSchema)
+    const profiles = profilesWith(fakeMeasurer(100))
+    for (const [game, gameSchema] of all) {
+      const key = optionsOf(gameSchema).find(
+        (option) => option.key.replace(/_/g, '').toLowerCase() === 'deathlink',
+      )?.key
+      for (const id of ALL_PROFILE_IDS) {
+        const section = sectionOf(await profiles.yamlFor(game, id, 'Tristan'), game)
+        if (key === undefined) continue
+        expect(section[key], `${game} ${id}`).toBe(id === 'deathlink')
+      }
+    }
+    expect(changesOf(heuristicProfiles(schema(HK)), 'deathlink')).toEqual({ DeathLink: true })
+    // On by default, it is off everywhere but there.
+    const linked = heuristicProfiles(withDefault(schema(OOT), 'death_link', true))
+    expect(profileOf(linked, 'deathlink').changes).toEqual([])
+    for (const profile of linked.profiles) {
+      if (profile.id !== 'deathlink') {
+        expect(profile.changes, profile.id).toContainEqual({ key: 'death_link', from: true, to: false })
+      }
+    }
+  })
+
+  it('Soirée rapide is Découverte with Facile, Marathon is Complet with Difficile', () => {
+    const sdv = heuristicProfiles(schema(SDV))
+    // Stardew Valley: the size of Découverte, its traps off rather than easy.
+    expect(givenChanges(sdv, 'quick')).toEqual({
+      ...givenChanges(sdv, 'discovery'),
+      trap_difficulty: 'no_traps',
+    })
+    const kh2 = heuristicProfiles(fixtures().get('Kingdom Hearts 2') as GameSchema)
+    expect(givenChanges(kh2, 'marathon')).toEqual({ ...givenChanges(kh2, 'complete'), FightLogic: 'hard' })
+    // When they add nothing, they are left out for the profile they equal.
+    const hk = heuristicProfiles(schema(HK))
+    expect(hk.equals).toMatchObject({ quick: 'discovery', marathon: 'complete' })
+  })
+
+  it('every profile of every real template is a YAML Archipelago accepts', async () => {
+    const all = fixtures()
+    for (const [game, gameSchema] of all) schemas.set(game, gameSchema)
+    const profiles = profilesWith(fakeMeasurer(100))
+    for (const [game, gameSchema] of all) {
+      const context: ValidationContext = {
+        installedGames: new Map([[game, { worldVersion: null }]]),
+        apVersion: '0.6.8',
+        schemaFor: (name) => (name === game ? gameSchema : undefined),
+        allowQuantity: false,
+        plandoEnabled: ['bosses', 'connections', 'texts'],
+      }
+      for (const id of ALL_PROFILE_IDS) {
+        const loaded = loadYaml11(await profiles.yamlFor(game, id, 'Tristan'))
+        const errors = validatePlayerDocs(loaded.docs, 'Tristan.yaml', context).flatMap((doc) =>
+          doc.issues.filter((issue) => issue.severity === 'error'),
+        )
+        expect(errors, `${game} ${id}`).toEqual([])
+      }
+    }
+  })
+
+  it('the refinement aims Éclair at 20–30 %, Découverte at 50–60 % and Long at 140–160 % of Standard', async () => {
+    const measurer = fakeMeasurer(100, [
+      ['golden_feathers', 0, -60],
+      ['goal', 'races', -30],
+      ['sticks', 1, -7],
+      ['toy_shovels', 1, -4],
+      ['silver_feathers', 0, -2],
+      ['silver_feathers', 20, 50],
+      ['goal', 'fishmonger', 30],
+      ['cost_multiplier', 200, 15],
+    ])
+    const refined = await profilesWith(measurer).refine(ASH, taskHandle().handle)
+    const checksOf = (id: ProfileId): number | null => profileOf(refined, id).checks
+    expect(changesOf(refined, 'flash')).toEqual({ golden_feathers: 0, sticks: 1, toy_shovels: 1 })
+    expect(checksOf('flash')).toBe(29)
+    expect(changesOf(refined, 'discovery')).toEqual({ goal: 'races', sticks: 1, toy_shovels: 1 })
+    expect(checksOf('discovery')).toBe(59)
+    expect(changesOf(refined, 'long')).toEqual({ silver_feathers: 20 })
+    expect(checksOf('long')).toBe(150)
+    expect(changesOf(refined, 'complete')).toEqual({
+      goal: 'fishmonger',
+      silver_feathers: 20,
+      cost_multiplier: 200,
+    })
+    expect(checksOf('complete')).toBe(195)
+    expect(refined.profiles.map((profile) => profile.id)).toEqual([
+      'flash',
+      'discovery',
+      'standard',
+      'long',
+      'complete',
+    ])
+    // Standard, ten singles, one measure per profile kept (four): nothing measured twice.
+    expect(measurer.calls).toHaveLength(15)
+    const descriptions = measurer.calls
+      .slice(11)
+      .map((call) => (loadYaml11(call.yamlText).docs[0] as { description: string }).description)
+    expect(descriptions.sort()).toEqual(
+      ['Complet', 'Découverte', 'Long', 'Éclair'].map((name) => `ArchipelaGOAT · ${name}`).sort(),
+    )
+  })
+
+  it('aim takes the biggest effects first, never overshoots, and gets as close as it can', () => {
+    const single = (key: string, checks: number) => ({ change: { key, from: 0, to: 1 }, checks })
+    // 100 → 40 (b), c would go under 20, a brings it to 30.
+    expect([
+      ...aim([single('a', 90), single('b', 40), single('c', 75)], 100, { min: 0.2, max: 0.3 }),
+    ]).toEqual(['b', 'a'])
+    // Out of reach: everything that does not overshoot.
+    expect([...aim([single('a', 95), single('b', 90)], 100, { min: 0.2, max: 0.3 })].sort()).toEqual([
+      'a',
+      'b',
+    ])
+    expect([
+      ...aim([single('a', 170), single('b', 145), single('c', 110)], 100, { min: 1.4, max: 1.6 }),
+    ]).toEqual(['b'])
+    expect(aim([], 100, { min: 1.4, max: 1.6 }).size).toBe(0)
+  })
+
+  it('choosing a profile left out writes the profile it equals, under that one’s name', async () => {
+    const tunic = fixtures().get('TUNIC') as GameSchema
+    schemas.set('TUNIC', tunic)
+    const profiles = profilesWith(fakeMeasurer(100))
+    const heuristic = heuristicProfiles(tunic)
+    // TUNIC: Facile, Zen and Soirée rapide only turn the fool traps off, as Découverte does.
+    expect(heuristic.equals).toMatchObject({ easy: 'discovery', zen: 'discovery', quick: 'discovery' })
+    const quick = await profiles.profileYaml('TUNIC', 'quick', 'Tristan')
+    expect(quick).toEqual({
+      profile: 'discovery',
+      measured: false,
+      text: await profiles.yamlFor('TUNIC', 'discovery', 'Tristan'),
+    })
+    expect(loadYaml11(quick.text).docs[0]).toMatchObject({ description: 'ArchipelaGOAT · Découverte' })
+    // A profile kept is itself.
+    expect((await profiles.profileYaml('TUNIC', 'chaos', 'Tristan')).profile).toBe('chaos')
+    // Difficile has nothing to make harder there: Standard.
+    expect((await profiles.profileYaml('TUNIC', 'hard', 'Tristan')).profile).toBe('standard')
+  })
+
+  it('a kept refinement of an older version (three profiles) is refined again, then kept as version 2', async () => {
+    const measurer = fakeMeasurer(100, [['goal', 'races', -45]])
+    const dir = join(core.platform.paths.dataRoot, 'profiles')
+    const file = join(dir, `${ASH}.json`)
+    const profiles = profilesWith(measurer)
+    await profiles.refine(ASH, taskHandle().handle)
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as { version: number; schemaHash: string }
+    expect(saved.version).toBe(KEPT_VERSION)
+    expect(KEPT_VERSION).toBe(2)
+
+    // As 0.2 kept it: version 1, the three profiles, no `equals`.
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        game: ASH,
+        worldVersion: version,
+        schemaHash: saved.schemaHash,
+        refinedAt: '2026-10-01T00:00:00.000Z',
+        profiles: [
+          {
+            id: 'discovery',
+            changes: [{ key: 'goal', from: 'help_everyone', to: 'races' }],
+            checks: 55,
+            range: null,
+          },
+          { id: 'standard', changes: [], checks: 100, range: null },
+        ],
+      }),
+    )
+    const reopened = profilesWith(measurer)
+    expect(await reopened.get(ASH)).toEqual(heuristicProfiles(schema(ASH)))
+    expect((await reopened.cachedCounts([ASH])).get(ASH)).toBeNull()
+    const calls = measurer.calls.length
+    expect((await reopened.refine(ASH, taskHandle().handle)).measured).toBe(true)
+    expect(measurer.calls.length).toBeGreaterThan(calls)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
+      version: 2,
+      equals: { flash: 'discovery' },
+    })
   })
 })
 
@@ -628,6 +968,7 @@ describe('profile counts', () => {
 
     expect(await estimate([ASH])).toEqual({ ok: true, value: { [ASH]: { max: null, profiles: null } } })
     await profiles.refine(ASH, taskHandle().handle)
+    // Long is Complet and Éclair is Découverte: each count once, under the profile kept.
     const counts = { discovery: 55, standard: 100, complete: 118 }
     expect(await estimate([ASH, 'A short hike!', HK, 'constructor'])).toEqual({
       ok: true,

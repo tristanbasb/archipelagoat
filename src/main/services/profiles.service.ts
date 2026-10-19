@@ -1,4 +1,4 @@
-// The `profiles` service: the Découverte, Standard and Complet profiles of each game (spec §3.6). A
+// The `profiles` service: the twelve profiles of each game (Éclair to Marathon, spec §3.6). A
 // game's profiles are refined in the background, as a `profiles` task that nobody waits for, one game
 // at a time: once a world is installed (a custom world that `worlds:changed` finds new, or at another
 // version, since the window opened), the first time in a run that an installed game's profiles are

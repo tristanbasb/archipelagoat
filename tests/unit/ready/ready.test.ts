@@ -39,9 +39,18 @@ const ASH = 'A Short Hike'
 const HK = 'Hollow Knight'
 const OOT = 'Ocarina of Time'
 const NAMES: Record<ProfileId, string> = {
+  flash: 'Éclair',
   discovery: 'Découverte',
   standard: 'Standard',
+  long: 'Long',
   complete: 'Complet',
+  easy: 'Facile',
+  hard: 'Difficile',
+  zen: 'Zen',
+  chaos: 'Chaos',
+  deathlink: 'Death Link',
+  quick: 'Soirée rapide',
+  marathon: 'Marathon',
 }
 
 function entryOf(id: string, overrides: Partial<CatalogEntry> = {}): CatalogEntry {
@@ -109,14 +118,20 @@ const schemaOf = (game: string, source: GameSchema['source']): GameSchema => ({
   presets: {},
 })
 
-/** The heuristic profiles of a game: its Complet is Standard's twin. */
+/**
+ * The heuristic profiles of a game: its Complet is Standard's twin, its Zen Facile's, its Soirée
+ * rapide Découverte's; Difficile has a change of its own.
+ */
 const profilesOf = (game: string): GameProfiles => ({
   game,
   measured: false,
   profiles: [
     { id: 'discovery', changes: [{ key: 'goal', from: 'nap', to: 'races' }], checks: null, range: null },
     { id: 'standard', changes: [], checks: null, range: null },
+    { id: 'easy', changes: [{ key: 'trap_chance', from: 10, to: 0 }], checks: null, range: null },
+    { id: 'hard', changes: [{ key: 'item_pool', from: 'normal', to: 'expert' }], checks: null, range: null },
   ],
+  equals: { complete: 'standard', zen: 'easy', quick: 'discovery' },
 })
 
 /** The refined profiles of a game: other changes, and their checks. */
@@ -130,10 +145,16 @@ const refinedOf = (game: string): GameProfiles => ({
   ],
 })
 
-/** The changes of a profile among `profiles`; Standard's for one left out. */
+/** The profile `id` gives among `profiles`: itself, else the one it equals, else Standard. */
+const madeOf = (profiles: GameProfiles, id: ProfileId): ProfileId => {
+  const has = (one: ProfileId | undefined): boolean => profiles.profiles.some((profile) => profile.id === one)
+  const twin = profiles.equals?.[id]
+  return has(id) ? id : twin !== undefined && has(twin) ? twin : 'standard'
+}
+
+/** The changes of a profile among `profiles`; those of the one it equals for one left out. */
 const changesOf = (profiles: GameProfiles, id: ProfileId): OptionChange[] =>
-  (profiles.profiles.find((one) => one.id === id) ?? profiles.profiles.find((one) => one.id === 'standard'))
-    ?.changes ?? []
+  profiles.profiles.find((one) => one.id === madeOf(profiles, id))?.changes ?? []
 
 /** The YAML the fake profiles write: what Profiles.profileYaml writes, only the profile's changes as options. */
 const yamlOf = (game: string, profile: ProfileId, playerName: string, changes: OptionChange[] = []): string =>
@@ -303,7 +324,7 @@ function makeDeps(): ReadyDeps {
       profileYaml: (game, profile, playerName) => {
         calls.push(`profileYaml ${game} ${profile} ${playerName}`)
         const found = kept.get(game) ?? profilesOf(game)
-        const made = found.profiles.some((one) => one.id === profile) ? profile : 'standard'
+        const made = madeOf(found, profile)
         return Promise.resolve({
           profile: made,
           measured: found.measured,
@@ -734,6 +755,62 @@ describe('ready', () => {
     // Standard delivered for a heuristic Complet that is its twin: nothing unrefined to tell.
     const twin = await readyFor('hollow_knight', { profile: 'complete' })
     expect(twin.outcome).toMatchObject({ profile: 'standard', refinementFailed: false })
+  })
+
+  it('only a profile whose size comes from measures waits for the refinement', async () => {
+    for (const id of ['flash', 'discovery', 'long', 'complete', 'quick', 'marathon'] as const) {
+      kept.clear()
+      calls = []
+      await readyFor('hollow_knight', { profile: id })
+      expect(calls[0], id).toBe(`refine ${HK}`)
+    }
+    // A difficulty or a style is made from the option names alone: nothing to wait for, nothing to tell.
+    for (const id of ['standard', 'easy', 'hard', 'zen', 'chaos', 'deathlink'] as const) {
+      kept.clear()
+      calls = []
+      const { outcome } = await readyFor('hollow_knight', { profile: id })
+      expect(
+        calls.filter((call) => call.startsWith('refine')),
+        id,
+      ).toEqual([])
+      expect(outcome.refinementFailed, id).toBe(false)
+    }
+    const hard = await readyFor('hollow_knight', { profile: 'hard' })
+    expect(hard.outcome).toMatchObject({ profile: 'hard', refinementFailed: false })
+    expect(hard.outcome.text).toContain('description: ArchipelaGOAT · Difficile')
+    expect(hard.outcome.text).toContain('item_pool: expert')
+  })
+
+  it('a profile left out delivers the profile it equals, named as that one', async () => {
+    // Heuristic, Zen is Facile's twin: Facile is delivered, and nothing waits.
+    const zen = await readyFor('hollow_knight', { profile: 'zen' })
+    expect(zen.outcome).toMatchObject({
+      profile: 'easy',
+      text: yamlOf(HK, 'easy', 'Tristan', changesOf(profilesOf(HK), 'easy')),
+      refinementFailed: false,
+    })
+    expect(zen.outcome.text).toContain('description: ArchipelaGOAT · Facile')
+
+    // Refined, Éclair cannot go under Découverte and Marathon adds nothing to Complet.
+    const refined: GameProfiles = {
+      ...refinedOf(HK),
+      equals: { flash: 'discovery', long: 'complete', quick: 'discovery', marathon: 'complete' },
+    }
+    refine = () => keep(refined)
+    kept.clear()
+    const flash = await readyFor('hollow_knight', { profile: 'flash' })
+    expect(calls).toContain(`profileYaml ${HK} flash Tristan`)
+    expect(flash.outcome).toMatchObject({ profile: 'discovery', refinementFailed: false })
+    expect(flash.outcome.text).toContain('description: ArchipelaGOAT · Découverte')
+    expect(flash.outcome.text).toContain('golden_feathers: 10')
+    const marathon = await readyFor('hollow_knight', { profile: 'marathon' })
+    expect(marathon.outcome).toMatchObject({ profile: 'complete', refinementFailed: false })
+
+    // Its refinement failed: Soirée rapide is the heuristic Découverte, said unrefined.
+    refine = () => Promise.reject(new AppError('AP_ROM_MISSING', { game: HK }))
+    kept.clear()
+    const quick = await readyFor('hollow_knight', { profile: 'quick' })
+    expect(quick.outcome).toMatchObject({ profile: 'discovery', refinementFailed: true })
   })
 
   it('never delivers the heuristic profile silently, even after a refinement that does not hold any more', async () => {
