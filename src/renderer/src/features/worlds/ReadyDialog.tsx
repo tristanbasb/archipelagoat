@@ -25,6 +25,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
+import { isResolvedLater } from '@shared/catalog'
 import { toAppErrorData, type AppErrorData } from '@shared/errors'
 import { isAllowedExternalUrl } from '@shared/external-url'
 import type { ChannelInput } from '@shared/ipc/contract'
@@ -610,7 +611,7 @@ function ReadyHead({
   const r = useReadyText()
   const version = entry.latest
     ? t('screens.worlds.catalog.version', { version: entry.latest.version })
-    : entry.download?.kind === 'github-latest'
+    : isResolvedLater(entry.download)
       ? t('screens.worlds.catalog.latestRelease')
       : null
   return (
@@ -996,6 +997,14 @@ function ReadyClear({
         game: outcome.game,
         profile: t(`profiles.names.${outcome.profile}`),
       }),
+    })
+  // What the trust screen of the worlds tab says: here the world was accepted before it was downloaded.
+  if (outcome.worldWarnings.length > 0)
+    items.push({
+      key: 'world',
+      icon: <IconAlertTriangle />,
+      title: r('notes.world'),
+      body: outcome.worldWarnings.map((code) => t(`issues.${code}`)).join(' '),
     })
   if (notes?.romRequired)
     items.push({

@@ -262,6 +262,7 @@
       "restart": "Restart Archipelago",
       "restartBody": "Its open programs will only see {{game}} after a restart.",
       "runningBody": "Archipelago programs are open: restart them if they do not find {{game}}.",
+      "world": "World installed",
       "unavailable": "This profile does not generate with this game",
       "unavailableBody": "The {{profile}} profile could not be generated with {{game}}: the Standard profile was prepared instead.",
       "unrefined": "Unrefined estimate",

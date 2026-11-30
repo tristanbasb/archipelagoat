@@ -16,7 +16,13 @@ import {
 
 // Real answers of /releases/latest, trimmed: one APWorld (Frogmonster), and two games in one
 // repository (Burger Shop and Burger Shop 2).
-type Release = { tag_name: string; assets: Record<string, unknown>[] }
+type Release = {
+  tag_name: string
+  name?: string
+  prerelease?: boolean
+  draft?: boolean
+  assets: Record<string, unknown>[]
+}
 const release = (name: string): Release => structuredClone(githubFixture(name)) as Release
 const FROG = 'apworld-frogmonster.json'
 const BURGER = 'apworld-burger-shop.json'
@@ -54,6 +60,31 @@ const makeHttp = (): ReturnType<typeof createHttp> =>
 /** Serves `answer` as the latest release of every repository. */
 const serve = (answer: unknown): void =>
   server.handle((_req, res) => reply(res, 200, JSON.stringify(answer), { etag: '"rel-1"' }))
+
+/** Serves the answers of the API by path (`/repos/<repo>` left out), 404 for any other. */
+const serveApi = (answers: Record<string, unknown>): void =>
+  server.handle((req, res) => {
+    const answer = answers[(req.url ?? '').replace(/^\/repos\/[^/]+\/[^/]+/, '')]
+    if (answer === undefined) reply(res, 404)
+    else reply(res, 200, JSON.stringify(answer))
+  })
+
+/** A release of files served by GitHub, all with the same digest. */
+const made = (tag: string, files: string[], more: Partial<Release> = {}): Release => ({
+  tag_name: tag,
+  assets: files.map((name) => ({
+    name,
+    browser_download_url: `https://github.com/o/r/releases/download/${tag}/${name}`,
+    size: 1000,
+    digest: `sha256:${FROG_SHA}`,
+  })),
+  ...more,
+})
+const LATEST = '/releases/latest'
+const RECENT = '/releases?per_page=30'
+const SEARCHED = '/releases?per_page=100'
+const resolveAt = (game: string, link: string): ReturnType<typeof resolveWikiRelease> =>
+  resolveWikiRelease(makeHttp(), 'o/r', game, `https://github.com/O/R${link}`)
 
 const frogmonster = (http = makeHttp()): ReturnType<typeof resolveWikiRelease> =>
   resolveWikiRelease(http, 'rooby-roo/frogmonsterapworld', 'Frogmonster', FROG_PAGE)
@@ -134,7 +165,7 @@ describe('resolveWikiRelease', () => {
   it('says when the release has no .apworld, an asset served over plain http counting for none', async () => {
     const yamlOnly = release(FROG)
     yamlOnly.assets = yamlOnly.assets.filter((asset) => asset.name !== 'frogmonster.apworld')
-    serve(yamlOnly)
+    serveApi({ [LATEST]: yamlOnly, [RECENT]: [yamlOnly] })
     expect(await failure(frogmonster())).toMatchObject({
       code: 'WORLD_RELEASE_UNAVAILABLE',
       params: { reason: 'no-apworld', url: FROG_PAGE },
@@ -144,15 +175,133 @@ describe('resolveWikiRelease', () => {
       ...asset,
       browser_download_url: (asset.browser_download_url as string).replace('https:', 'http:'),
     }))
-    serve(plain)
+    serveApi({ [LATEST]: plain, [RECENT]: [plain] })
     expect(await failure(frogmonster())).toMatchObject({ params: { reason: 'no-apworld' } })
   })
 
-  it('says when the repository has no stable release (GitHub answers 404)', async () => {
+  it('says when the repository has no release at all (GitHub answers 404)', async () => {
     server.handle((_req, res) => reply(res, 404, '{"message":"Not Found"}'))
     const error = await failure(frogmonster())
     expect(error.code).toBe('WORLD_RELEASE_UNAVAILABLE')
     expect(error.params).toEqual({ reason: 'no-release', url: FROG_PAGE })
+  })
+
+  it('without a stable release, takes the most recent prerelease and says it', async () => {
+    const releases = [
+      made('v0.3.0', ['game.apworld'], { draft: true, prerelease: true }),
+      made('v0.2.1-beta', ['dothack.apworld', 'client.zip'], { prerelease: true }),
+      made('v0.2.0', ['dothack.apworld'], { prerelease: true }),
+    ]
+    serveApi({ [RECENT]: releases })
+    expect(await resolveAt('.hack//INFECTION', '/releases/latest')).toEqual({
+      version: '0.2.1-beta',
+      url: 'https://github.com/o/r/releases/download/v0.2.1-beta/dothack.apworld',
+      sha256: FROG_SHA,
+      warnings: ['world-prerelease'],
+    })
+    // The repository alone is asked the same way.
+    expect((await resolveAt('.hack//INFECTION', '')).version).toBe('0.2.1-beta')
+  })
+
+  it('behind a latest release without an APWorld, takes the most recent one that has it and says it', async () => {
+    const latest = made('1.2', ['santa.zip'])
+    serveApi({
+      [LATEST]: latest,
+      [RECENT]: [latest, made('1.1', ['santa.apworld']), made('1.0', ['santa.apworld'])],
+    })
+    expect(await resolveAt('Santa', '/releases/latest')).toMatchObject({
+      version: '1.1',
+      warnings: ['world-older-release'],
+    })
+  })
+
+  it('behind the latest release, never guesses among the worlds of a repository', async () => {
+    const releases = [
+      made('wargroove2-1.1', ['wargroove2.apworld'], { prerelease: true }),
+      made('v2', ['votipelago_1.0.2.apworld'], { prerelease: true }),
+      made('v1', ['votipelago_1.0.1.apworld'], { prerelease: true }),
+    ]
+    serveApi({ [RECENT]: releases })
+    expect(await failure(resolveAt('Something Else', '/releases'))).toMatchObject({
+      params: { reason: 'ambiguous' },
+    })
+    // Named after the game, its version left out.
+    expect((await resolveAt('Votipelago', '/releases')).url).toContain('votipelago_1.0.2.apworld')
+    // Two versions of one world in one release.
+    const twins = made('v3', ['votipelago-v0.1.apworld', 'votipelago-v0.2.apworld'], { prerelease: true })
+    serveApi({ [RECENT]: [twins] })
+    expect(await failure(resolveAt('Votipelago', '/releases'))).toMatchObject({
+      params: { reason: 'ambiguous' },
+    })
+  })
+
+  it('without any APWorld, gives the one zip of the latest release, or the one that says so', async () => {
+    const serveZips = (files: string[], size = 1000): void => {
+      const latest = made('v1', files)
+      for (const asset of latest.assets) asset.size = size
+      serveApi({ [LATEST]: latest, [RECENT]: [latest] })
+    }
+    serveZips(['Game.zip', 'setup.md'])
+    expect(await resolveAt('Game', '/releases/latest')).toEqual({
+      version: '1',
+      url: 'https://github.com/o/r/releases/download/v1/Game.zip',
+      sha256: FROG_SHA,
+      zip: true,
+      warnings: ['world-from-zip'],
+    })
+    serveZips(['knd_apworld.zip', 'PopTracker.zip'])
+    expect((await resolveAt('Game', '/releases/latest')).url).toContain('knd_apworld.zip')
+    serveZips(['Game-Linux.zip', 'Game-Windows.zip'])
+    expect(await failure(resolveAt('Game', '/releases/latest'))).toMatchObject({
+      params: { reason: 'no-apworld' },
+    })
+    serveZips(['Game.zip'], 101 * 1024 * 1024)
+    expect(await failure(resolveAt('Game', '/releases/latest'))).toMatchObject({
+      params: { reason: 'no-apworld' },
+    })
+  })
+
+  it('a release search takes the most recent release it matches, never another game of the fork', async () => {
+    serveApi({
+      [SEARCHED]: [
+        made('wargroove2-1.1.14', ['wargroove2.apworld'], { name: 'Wargroove 2' }),
+        made('cvooe1.2', ['cv_ooe.apworld'], {
+          name: 'Castlevania: Order of Ecclesia 1.2',
+          prerelease: true,
+        }),
+        made('cvooe1.1', ['cv_ooe.apworld'], { name: 'Castlevania: Order of Ecclesia 1.1' }),
+      ],
+    })
+    expect(
+      await resolveAt('Castlevania: Order of Ecclesia', '/releases?q=%22Castlevania%3A+Order+of+Ecclesia%22'),
+    ).toMatchObject({ version: 'cvooe1.2', warnings: ['world-prerelease'] })
+    expect(await failure(resolveAt('Votipelago', '/releases?q=Votipelago'))).toMatchObject({
+      params: { reason: 'no-release' },
+    })
+  })
+
+  it('a tag gives the APWorld of its release, a file of the repository itself', async () => {
+    serveApi({ '/releases/tags/kao%2F2': made('kao/2', ['kao2UPDATE.apworld']) })
+    expect((await resolveAt('Kao', '/releases/tag/kao/2')).url).toContain('kao2UPDATE.apworld')
+    expect(await failure(resolveAt('Kao', '/releases/tag/kao3'))).toMatchObject({
+      params: { reason: 'no-release' },
+    })
+    const asked = server.requests.length
+    expect(await resolveAt('Mercenaries', '/blob/Main/release/mercenaries.apworld')).toEqual({
+      version: 'Main',
+      url: 'https://github.com/O/R/raw/Main/release/mercenaries.apworld',
+      sha256: null,
+      warnings: ['world-repo-file'],
+    })
+    expect(server.requests).toHaveLength(asked)
+  })
+
+  it('refuses a link to another repository than the one listed', async () => {
+    const error = await failure(
+      resolveWikiRelease(makeHttp(), 'o/r', 'X', 'https://github.com/a/b/blob/m/x.apworld'),
+    )
+    expect(error.code).toBe('INVALID_INPUT')
+    expect(server.requests).toHaveLength(0)
   })
 
   it('gives sha256 null when GitHub has no digest for the asset, and keeps a tag without v', async () => {

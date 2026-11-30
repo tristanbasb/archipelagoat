@@ -453,6 +453,86 @@ describe('prepare', () => {
     expect(fetchRaw).toHaveBeenLastCalledWith(url, expect.anything())
   })
 
+  it('takes the one .apworld out of a zip release, saying what is unusual and nothing else of the zip', async () => {
+    const pageUrl = 'https://github.com/o/r/releases/latest'
+    const entry = {
+      id: 'wiki:Santa',
+      source: 'wiki',
+      game: 'Santa',
+      homepage: null,
+      latest: null,
+      download: { kind: 'github-link', repo: 'o/r', pageUrl },
+      trust: 'wiki-release',
+      disabledByIndex: false,
+    } as CatalogEntry
+    catalog.set(entry.id, entry)
+    const source = { kind: 'catalog', id: entry.id } as const
+    const world = await userFile('santa.apworld', { module: 'santa', game: 'Santa' })
+    const other = await userFile('other.apworld', { module: 'other' })
+    const serveZip = async (files: Record<string, Buffer>): Promise<void> => {
+      const zip = await makeApworld(join(root, 'release.zip'), { init: false, manifest: null, files })
+      const bytes = readFileSync(zip)
+      core.ctx.http = { ...httpStub, fetchRaw: () => Promise.resolve(new Response(bytes)) }
+      wikiRelease = {
+        version: '1.2',
+        url: 'https://github.com/o/r/releases/download/1.2/santa.zip',
+        sha256: sha256(bytes),
+        zip: true,
+        warnings: ['world-from-zip'],
+      }
+    }
+    await serveZip({ 'Mod/client.dll': Buffer.from('x'), 'Mod/santa.apworld': readFileSync(world) })
+    const plan = await installer.prepare(source, task())
+    expect(plan).toMatchObject({
+      module: 'santa',
+      targetFileName: 'santa.apworld',
+      sha256: sha256(readFileSync(world)),
+      origin: 'https://github.com/o/r/releases/download/1.2/santa.zip',
+      warnings: ['world-from-zip'],
+    })
+    expect(readdirSync(join(stagingDir(), plan.planId))).toEqual(['santa.apworld'])
+    await installer.confirm(plan.planId)
+    expect(filesIn(paths.customWorlds)).toEqual(['santa.apworld'])
+
+    await serveZip({ 'client.dll': Buffer.from('x') })
+    expect(await failure(installer.prepare(source, task()))).toMatchObject({
+      code: 'WORLD_RELEASE_UNAVAILABLE',
+      params: { reason: 'no-apworld', url: pageUrl },
+    })
+    await serveZip({ 'a/santa.apworld': readFileSync(world), 'b/other.apworld': readFileSync(other) })
+    expect(await failure(installer.prepare(source, task()))).toMatchObject({
+      params: { reason: 'ambiguous' },
+    })
+    // The digest is that of the zip: a zip that is not the one GitHub lists is never opened.
+    await serveZip({ 'santa.apworld': readFileSync(world) })
+    wikiRelease = { ...(wikiRelease as WikiRelease), sha256: '0'.repeat(64) }
+    expect(await failure(installer.prepare(source, task()))).toMatchObject({ code: 'DOWNLOAD_HASH_MISMATCH' })
+    expect(filesIn(stagingDir())).toEqual([])
+  })
+
+  it('warns when a world of the wiki declares a game its page does not name', async () => {
+    const entry = {
+      id: 'wiki:Votipelago',
+      source: 'wiki',
+      game: 'Votipelago',
+      homepage: null,
+      latest: null,
+      download: { kind: 'github-latest', repo: 'o/r', pageUrl: 'https://github.com/o/r/releases/latest' },
+      trust: 'wiki-release',
+      disabledByIndex: false,
+    } as CatalogEntry
+    const url = 'https://github.com/o/r/releases/download/1/world.apworld'
+    wikiRelease = { version: '1', url, sha256: null }
+    const warningsFor = async (game: string): Promise<unknown> => {
+      catalog.set(entry.id, entry)
+      const file = await userFile('world.apworld', { module: 'world', game })
+      core.ctx.http = { ...httpStub, fetchRaw: () => Promise.resolve(new Response(readFileSync(file))) }
+      return (await installer.prepare({ kind: 'catalog', id: entry.id }, task())).warnings
+    }
+    expect(await warningsFor('Wargroove 2')).toEqual(['world-other-game'])
+    expect(await warningsFor('VOTIPELAGO: Deluxe')).toEqual([])
+  })
+
   it('downloads a world from an https link, keeping the asset name', async () => {
     const src = await userFile('foo-v2.0.0.apworld', { module: 'foo' })
     core.ctx.http = { ...httpStub, fetchRaw: () => Promise.resolve(new Response(readFileSync(src))) }

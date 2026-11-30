@@ -26,7 +26,7 @@ import {
 import { useId, useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { isInstallable } from '@shared/catalog'
+import { isInstallable, isResolvedLater } from '@shared/catalog'
 import { isAllowedExternalUrl } from '@shared/external-url'
 import { DURATION_PROFILES, PROFILE_IDS } from '@shared/profiles'
 import type {
@@ -656,7 +656,7 @@ function CatalogCard({
               </span>
             ))}
           {/* Its version is only known once installed: GitHub is not asked for every card. */}
-          {!entry.latest && entry.download?.kind === 'github-latest' && (
+          {!entry.latest && isResolvedLater(entry.download) && (
             <span className="catalog-card__version">{t('screens.worlds.catalog.latestRelease')}</span>
           )}
           {maxChecks !== null && (
@@ -865,7 +865,7 @@ function InstallAction({
     )
     // Its latest release is only asked when installing: the player asks again, the trust screen
     // shows which version it found before anything is replaced.
-    if (entry.latest === null && entry.download?.kind === 'github-latest') {
+    if (entry.latest === null && isResolvedLater(entry.download)) {
       return (
         <span className="catalog-card__installed">
           {pill}

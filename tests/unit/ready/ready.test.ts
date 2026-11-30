@@ -556,6 +556,7 @@ describe('ready', () => {
       playerName: 'Tristan',
       restartNeeded: false,
       refinementFailed: false,
+      worldWarnings: [],
       profileUnavailable: false,
     })
   })

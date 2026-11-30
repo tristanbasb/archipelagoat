@@ -3,16 +3,17 @@
 // inspected. Also switches worlds on and off and removes them. Nothing here ever runs a world.
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, rm } from 'node:fs/promises'
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { CoreContext } from '@main/core/context'
 import type { Locator } from '@main/core/ap/locator'
 import { listApProcesses, userApPrograms, type ProcessInfo } from '@main/core/ap/processes'
-import { sha256File } from '@main/core/system/archive'
+import { listZip, readZipBytes, sha256File } from '@main/core/system/archive'
 import { download } from '@main/core/system/downloads'
 import { backupFile, moveFile, pathExists, safeJoin, writeStreamAtomic } from '@main/core/system/fsx'
 import { assertUserPath } from '@main/core/system/user-path'
 import type { TaskHandle } from '@main/core/tasks'
+import { isResolvedLater } from '@shared/catalog'
 import type { IssueCode } from '@shared/codes'
 import { AppError } from '@shared/errors'
 import type {
@@ -31,6 +32,7 @@ import {
   readApworld,
   type ApworldInspection,
 } from './apworld'
+import { compactKey } from './catalog'
 import {
   apRangeViolation,
   computeStates,
@@ -39,10 +41,13 @@ import {
   scanWorlds,
   worldId,
 } from './inventory'
-import type { WikiReleaseResolver } from './wiki-release'
+import type { WikiRelease, WikiReleaseResolver } from './wiki-release'
 
 /** A plan not confirmed within this delay is dropped, with its staged file. */
 export const PLAN_TTL_MS = 60 * 60 * 1000
+
+/** An APWorld taken out of a zip is read in memory, up to this size. */
+const MAX_ZIPPED_APWORLD_BYTES = 64 * 1024 * 1024
 
 export interface WorldInstallerDeps {
   locator: Pick<Locator, 'detect'>
@@ -82,6 +87,8 @@ interface Staged {
   entry: CatalogEntry | null
   /** The link a catalog world was downloaded from. */
   origin: string | null
+  /** What is unusual about where it comes from. */
+  warnings: IssueCode[]
 }
 
 const forbidden = (reason: string, detail: string): AppError =>
@@ -105,7 +112,7 @@ function httpsUrl(raw: string): string {
  * The asset name of a link (`…/foo-v1.2.apworld` → `foo-v1.2.apworld`): the inspection checks that
  * it holds the module name, as Archipelago checks the file name.
  */
-function assetName(raw: string): string {
+function assetName(raw: string, extension: '.apworld' | '.zip'): string {
   const segment = new URL(raw).pathname.split('/').at(-1) ?? ''
   let name: string
   try {
@@ -114,9 +121,19 @@ function assetName(raw: string): string {
     name = segment
   }
   name = name.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').replace(/[. ]+$/, '')
-  if (!/\.apworld$/i.test(name)) name = `${name}.apworld`
+  if (!name.toLowerCase().endsWith(extension)) name = `${name}${extension}`
   // `con.apworld` names a device on Windows: such a link gets a neutral name (and fails the name check).
-  return isPortableFileName(name) ? name : 'world.apworld'
+  return isPortableFileName(name) ? name : `world${extension}`
+}
+
+/**
+ * A world of the wiki that declares a game its page does not name. Only a warning: the title of a page
+ * and the game of a world are often written differently.
+ */
+function isOtherGame(entry: CatalogEntry | null, game: string | null): boolean {
+  if (entry?.source !== 'wiki' || game === null) return false
+  const [title, declared] = [compactKey(entry.game), compactKey(game)]
+  return !title.includes(declared) && !declared.includes(title)
 }
 
 function throwIfCancelled(signal: AbortSignal): void {
@@ -186,9 +203,15 @@ export function createWorldInstaller(ctx: CoreContext, deps: WorldInstallerDeps)
     for (const [planId, pending] of plans) if (pending.expiresAt <= now()) await discard(planId)
   }
 
-  async function fetchTo(dir: string, url: string, sha256: string | null, task: TaskHandle): Promise<string> {
+  async function fetchTo(
+    dir: string,
+    url: string,
+    sha256: string | null,
+    task: TaskHandle,
+    extension: '.apworld' | '.zip' = '.apworld',
+  ): Promise<string> {
     task.progress('download', 0)
-    const dest = safeJoin(dir, assetName(url))
+    const dest = safeJoin(dir, assetName(url, extension))
     await download(ctx.http, {
       url,
       dest,
@@ -200,17 +223,33 @@ export function createWorldInstaller(ctx: CoreContext, deps: WorldInstallerDeps)
     return dest
   }
 
+  /** The one .apworld the downloaded zip holds, written to `dir`; nothing else of the zip is. */
+  async function takeFromZip(zip: string, dir: string, pageUrl: string): Promise<string> {
+    const refused = (reason: 'no-apworld' | 'ambiguous'): AppError =>
+      new AppError('WORLD_RELEASE_UNAVAILABLE', { reason, url: pageUrl }, { detail: path.basename(zip) })
+    const worlds = (await listZip(zip)).filter((item) => !item.isDir && /\.apworld$/i.test(item.name))
+    const [world] = worlds
+    if (worlds.length > 1) throw refused('ambiguous')
+    const bytes = world ? await readZipBytes(zip, world.name, MAX_ZIPPED_APWORLD_BYTES) : null
+    if (!world || bytes === null) throw refused('no-apworld')
+    const name = path.posix.basename(world.name)
+    const file = safeJoin(dir, isPortableFileName(name) ? name : 'world.apworld')
+    await writeFile(file, bytes)
+    await rm(zip, { force: true })
+    return file
+  }
+
   /** Puts the world in `dir`, under its original name (the inspection checks that name). */
   async function stage(source: WorldSource, dir: string, task: TaskHandle): Promise<Staged> {
     if (source.kind === 'file') {
       const file = await assertUserPath(source.path, { kind: 'file', exts: ['.apworld'] })
       const staged = path.join(dir, path.basename(file))
       await copyFile(file, staged)
-      return { file: staged, source: { kind: 'file', path: file }, entry: null, origin: null }
+      return { file: staged, source: { kind: 'file', path: file }, entry: null, origin: null, warnings: [] }
     }
     if (source.kind === 'url') {
       const url = httpsUrl(source.url)
-      return { file: await fetchTo(dir, url, null, task), source, entry: null, origin: null }
+      return { file: await fetchTo(dir, url, null, task), source, entry: null, origin: null, warnings: [] }
     }
     const entry = deps.lookupCatalog(source.id)
     // The index says it does not work with this Archipelago: nothing is downloaded for it, whatever
@@ -222,17 +261,22 @@ export function createWorldInstaller(ctx: CoreContext, deps: WorldInstallerDeps)
         { detail: source.id },
       )
     }
-    let release = entry?.latest ?? null
-    // A world only the wiki lists: the latest release its page points to, asked now.
-    if (entry && release === null && entry.download?.kind === 'github-latest') {
+    let release: WikiRelease | null = entry?.latest ?? null
+    let pageUrl = ''
+    // A world only the wiki lists: the release its page points to, asked now.
+    if (entry && release === null && isResolvedLater(entry.download)) {
       task.progress('download', null)
-      const { repo, pageUrl } = entry.download
+      const { repo } = entry.download
+      pageUrl = entry.download.pageUrl
       release = await deps.resolveWikiRelease(repo, entry.game, pageUrl)
       throwIfCancelled(task.signal)
     }
     if (!entry || release === null) throw new AppError('NOT_FOUND', undefined, { detail: source.id })
     const url = httpsUrl(release.url)
-    return { file: await fetchTo(dir, url, release.sha256, task), source, entry, origin: url }
+    const { sha256, zip, warnings = [] } = release
+    let file = await fetchTo(dir, url, sha256, task, zip ? '.zip' : '.apworld')
+    if (zip) file = await takeFromZip(file, dir, pageUrl)
+    return { file, source, entry, origin: url, warnings }
   }
 
   /**
@@ -321,7 +365,8 @@ export function createWorldInstaller(ctx: CoreContext, deps: WorldInstallerDeps)
           sizeBytes: inspection.sizeBytes,
         }
         const conflicts = findConflicts(await scan(install), candidate, install.version)
-        const warnings: IssueCode[] = []
+        const warnings: IssueCode[] = [...staged.warnings]
+        if (isOtherGame(staged.entry, candidate.game)) warnings.push('world-other-game')
         if (valid === null) warnings.push('world-no-manifest')
         if (conflicts.length > 0) warnings.push('world-version-conflict')
         const trust: TrustTier = staged.entry?.trust ?? 'unknown'

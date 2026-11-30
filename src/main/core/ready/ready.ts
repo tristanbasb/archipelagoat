@@ -10,6 +10,7 @@
 // answers its outcome again.
 import { randomUUID } from 'node:crypto'
 import { isNewerVersion } from '@shared/catalog'
+import type { IssueCode } from '@shared/codes'
 import { AppError } from '@shared/errors'
 import { PLAYER_NAME_MAX } from '@shared/ipc/app'
 import { MEASURED_PROFILES } from '@shared/profiles'
@@ -141,6 +142,8 @@ interface Pending {
   worldDone: boolean
   /** A run installed the world: the Archipelago programs running then need a restart. */
   installedWorld: boolean
+  /** What its plan warned of. */
+  worldWarnings: IssueCode[]
   templatesDone: boolean
   /**
    * The YAML of the profile built (`profile`: the one it equals for a profile left out) and its checks,
@@ -321,6 +324,7 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
       const { world: installed } = await deps.worlds.confirm(world.planId)
       pending.game = installed.game ?? pending.game
       pending.installedWorld = true
+      pending.worldWarnings = world.warnings
     }
     pending.worldDone = true
     throwIfCancelled(task.signal)
@@ -393,6 +397,7 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
       profile: yaml.profile,
       checks: yaml.checks,
       ...delivery,
+      worldWarnings: pending.worldWarnings,
       restartNeeded: pending.installedWorld && (await isApRunning()),
       refinementFailed: yaml.refinementFailed,
       profileUnavailable: yaml.profileUnavailable,
@@ -456,6 +461,7 @@ export function createReady(ctx: CoreContext, deps: ReadyDeps): Ready {
         game,
         worldDone: false,
         installedWorld: false,
+        worldWarnings: [],
         templatesDone: false,
         yaml: null,
         validated: false,

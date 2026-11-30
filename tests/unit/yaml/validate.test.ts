@@ -119,6 +119,11 @@ describe('validatePlayerDocs', () => {
       'not-yaml-file',
       'world-no-manifest',
       'world-version-conflict',
+      'world-prerelease',
+      'world-older-release',
+      'world-from-zip',
+      'world-repo-file',
+      'world-other-game',
       'patch-server-stale',
     ]
     expect(ISSUE_CASES.map(([code]) => code).sort()).toEqual(

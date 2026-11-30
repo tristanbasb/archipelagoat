@@ -543,12 +543,15 @@ describe('parseWikiPages', () => {
     })
     // A search among the releases of a fork of many games.
     expect(real("Keymaster's Keep")).toEqual({
-      kind: 'page',
-      url: 'https://github.com/silasary/Archipelago/releases?q=%22Keymaster%27s+Keep%22&expanded=true',
+      kind: 'github-link',
+      repo: 'silasary/archipelago',
+      pageUrl: 'https://github.com/silasary/Archipelago/releases?q=%22Keymaster%27s+Keep%22&expanded=true',
     })
     expect(real('Kao the Kangaroo Round 2')).toEqual({
-      kind: 'page',
-      url: 'https://github.com/kierokeke/Kao-the-Kangaroo-Round-2-Archipelago/releases/tag/KaotheKangarooRound2',
+      kind: 'github-link',
+      repo: 'kierokeke/kao-the-kangaroo-round-2-archipelago',
+      pageUrl:
+        'https://github.com/kierokeke/Kao-the-Kangaroo-Round-2-Archipelago/releases/tag/KaotheKangarooRound2',
     })
     // The first link counts: itch.io, though GitHub's latest release comes second.
     expect(real('BK Simulator')).toEqual({ kind: 'page', url: 'https://emilyv99.itch.io/bk-simulator' })
@@ -579,12 +582,17 @@ describe('parseWikiPages', () => {
     }
     for (const href of [
       'https://github.com/Owner/Repo/releases?q=Game&expanded=true',
-      'https://github.com/Owner/Repo/releases/latest?q=x',
       'https://github.com/Owner/Repo/releases/tag/v1.0.0',
-      'https://github.com/Owner/Repo/releases/download/v1.0.0/game.apworld',
       'https://github.com/Owner/Repo/blob/main/game.apworld',
-      'https://github.com/Owner/Repo/raw/main/game.apworld',
       'https://github.com/Owner/Repo',
+    ]) {
+      expect(download(link(href)), href).toEqual({ kind: 'github-link', repo: 'owner/repo', pageUrl: href })
+    }
+    for (const href of [
+      'https://github.com/Owner/Repo/releases/latest?q=x',
+      'https://github.com/Owner/Repo/releases/download/v1.0.0/game.apworld',
+      'https://github.com/Owner/Repo/blob/main/README.md',
+      'https://github.com/Owner/Repo/pull/261',
       'https://gitlab.com/owner/repo/-/releases',
       'https://codeberg.org/owner/repo/releases/latest',
       'https://owner.itch.io/game',
@@ -1027,11 +1035,11 @@ describe('joinCatalog', () => {
       disabledByIndex: false,
     })
     expect(isInstallable(entries['wiki:Frogmonster'] as CatalogEntry)).toBe(true)
-    // A link to open in the browser, or none: nothing the app installs, nothing it vouches for.
+    // A release search is asked the same way, under the same warning.
     expect(entries["wiki:Keymaster's Keep"]).toMatchObject({
       homepage: null,
-      download: { kind: 'page' },
-      trust: 'unknown',
+      download: { kind: 'github-link', repo: 'silasary/archipelago' },
+      trust: 'wiki-release',
       wiki: { url: "https://archipelago.miraheze.org/wiki/Keymaster's_Keep" },
     })
     expect(entries['wiki:Here Comes Niko!']).toMatchObject({
@@ -1039,7 +1047,9 @@ describe('joinCatalog', () => {
       download: null,
       trust: 'unknown',
     })
-    for (const id of ["wiki:Keymaster's Keep", 'wiki:Here Comes Niko!']) {
+    expect(isInstallable(entries["wiki:Keymaster's Keep"] as CatalogEntry)).toBe(true)
+    // A link to open in the browser, or none: nothing the app installs, nothing it vouches for.
+    for (const id of ['wiki:BK Simulator', 'wiki:Here Comes Niko!']) {
       expect(isInstallable(entries[id] as CatalogEntry), id).toBe(false)
     }
     // The wiki's categories, as for the worlds of the index.
@@ -1091,7 +1101,11 @@ describe('joinCatalog', () => {
       page('Crystal Clear', { download: latest('gerbiljames/archipelago') }),
       // A search in that same fork may be another game: it stays.
       page('Crystal Fork', {
-        download: { kind: 'page', url: 'https://github.com/gerbiljames/Archipelago/releases?q=Fork' },
+        download: {
+          kind: 'github-link',
+          repo: 'gerbiljames/archipelago',
+          pageUrl: 'https://github.com/gerbiljames/Archipelago/releases?q=Fork',
+        },
       }),
       // Core-verified, though missing from the core table.
       page('Future Core', { status: 'Core-verified' }),
@@ -1439,7 +1453,7 @@ describe('createCatalog', () => {
       latest: null,
       download: { kind: 'github-latest', repo: 'rooby-roo/frogmonsterapworld' },
     })
-    expect(catalog.lookup("wiki:Keymaster's Keep")?.download?.kind).toBe('page')
+    expect(catalog.lookup("wiki:Keymaster's Keep")?.download?.kind).toBe('github-link')
     // After Dark worlds are left out of the snapshot, and of the lookups, until the settings allow them.
     expect(catalog.lookup('Schedule_I')).toBeNull()
     expect(catalog.lookupByGame('Hunie Pop')).toBeNull()

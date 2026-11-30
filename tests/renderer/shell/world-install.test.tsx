@@ -213,7 +213,7 @@ describe('useWorldInstall', () => {
     })
 
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('Ce monde n’a pas de version stable sur GitHub')).toBeInTheDocument()
+    expect(within(dialog).getByText('Ce monde n’a aucune version sur GitHub')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Ouvrir la page de téléchargement' }))
     await waitFor(() => expect(goat.inputsOf('app:openExternal')).toEqual([{ url: page }]))
 

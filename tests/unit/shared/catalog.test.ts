@@ -40,6 +40,9 @@ describe('isInstallable', () => {
   it('is true for a release of the index, or the latest GitHub release of a wiki page', () => {
     expect(isInstallable(entryOf({ latest: RELEASE }))).toBe(true)
     expect(isInstallable(entryOf({ source: 'wiki', download: LATEST }))).toBe(true)
+    expect(isInstallable(entryOf({ source: 'wiki', download: { ...LATEST, kind: 'github-link' } }))).toBe(
+      true,
+    )
     expect(isInstallable(entryOf({ source: 'wiki', download: PAGE }))).toBe(false)
     expect(isInstallable(entryOf())).toBe(false)
   })

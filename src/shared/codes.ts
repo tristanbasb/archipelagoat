@@ -106,6 +106,11 @@ export const ISSUE_CODES = [
   'not-yaml-file',
   'world-no-manifest',
   'world-version-conflict',
+  'world-prerelease',
+  'world-older-release',
+  'world-from-zip',
+  'world-repo-file',
+  'world-other-game',
   'patch-server-stale',
 ] as const
 export type IssueCode = (typeof ISSUE_CODES)[number]

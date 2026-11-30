@@ -190,11 +190,15 @@ export interface WorldInstallPlan {
 export type CatalogSource = 'index' | 'wiki'
 
 /**
- * Where a wiki-only world is downloaded from. `github-latest`: the latest stable release of `repo`
- * (`owner/repo`), resolved when it is installed; `page`: any other link, opened in the browser.
+ * Where a wiki-only world is downloaded from. `github-latest`: the latest release of `repo`
+ * (`owner/repo`); `github-link`: what another GitHub link leads to (a release search in a fork of many
+ * games, a tag, an .apworld of the repository, the repository). Both are resolved when the world is
+ * installed. `page`: any other link, opened in the browser.
  */
 export type CatalogDownload =
-  { kind: 'github-latest'; repo: string; pageUrl: string } | { kind: 'page'; url: string }
+  | { kind: 'github-latest'; repo: string; pageUrl: string }
+  | { kind: 'github-link'; repo: string; pageUrl: string }
+  | { kind: 'page'; url: string }
 
 export interface CatalogEntry {
   id: string
@@ -764,6 +768,8 @@ export interface ReadyOutcome {
    * (`Name2`…) when one of its players had it; empty for `Player{number}`.
    */
   playerName: string
+  /** What is unusual about the world the run installed (its plan's warnings); [] when it installed none. */
+  worldWarnings: IssueCode[]
   /** The run installed a world while Archipelago programs run: they see it once restarted. */
   restartNeeded: boolean
   /**

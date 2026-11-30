@@ -11,7 +11,7 @@ import pLimit from 'p-limit'
 import semver from 'semver'
 import { parse as parseToml } from 'smol-toml'
 import { z } from 'zod'
-import { isInstallable } from '@shared/catalog'
+import { isInstallable, isResolvedLater } from '@shared/catalog'
 import type { ErrorCode } from '@shared/codes'
 import { isCoverUrl } from '@shared/covers'
 import { IONIUM_REPO, WIKI_API } from '@shared/data/ap-constants'
@@ -31,6 +31,7 @@ import type { CoreContext } from '../context'
 import { readJsonSync } from '../json-file'
 import { writeFileAtomic } from '../system/fsx'
 import { httpStatusError, toNetworkError } from '../system/http'
+import { parseGithubLink } from './github-link'
 import { disabledWorldsDir, NOT_LOADED_STATES, scanWorlds } from './inventory'
 
 /** The version the app targets: the one the index is read for when Archipelago is not installed. */
@@ -218,22 +219,15 @@ function githubRepo(link: string): string | null {
 
 /**
  * What the download link of a wiki page leads to: the latest release of a GitHub repository
- * (`/releases/latest`, or `/releases` without a search), else a page the user opens (a release
- * search in a fork of many games, a tag, a file, another site).
+ * (`/releases/latest`, or `/releases` without a search), another GitHub link an APWorld may be found
+ * behind, else a page the user opens.
  */
 function wikiDownload(link: string | undefined): CatalogDownload | null {
   if (link === undefined) return null
-  const url = parseUrl(link)
-  const repo = githubRepo(link)
-  const [, , releases, latest, ...rest] = url?.pathname.split('/').filter(Boolean) ?? []
-  const isLatest =
-    releases === 'releases' &&
-    (latest === undefined || latest === 'latest') &&
-    rest.length === 0 &&
-    url?.search === ''
-  return repo !== null && isLatest
-    ? { kind: 'github-latest', repo, pageUrl: link }
-    : { kind: 'page', url: link }
+  const github = parseGithubLink(link)
+  if (github === null) return { kind: 'page', url: link }
+  const kind = github.kind === 'latest' ? 'github-latest' : 'github-link'
+  return { kind, repo: github.repo, pageUrl: link }
 }
 
 /** `owner/repo` of a GitHub release asset (`github.com/<owner>/<repo>/releases/download/…`). */
@@ -745,7 +739,7 @@ const statusIs = (page: WikiPage, status: string): boolean =>
 
 /** The download link of a wiki page as a page to open: what a world the index disables may show. */
 const pageOnly = (download: CatalogDownload | null): CatalogDownload | null =>
-  download?.kind === 'github-latest' ? { kind: 'page', url: download.pageUrl } : download
+  isResolvedLater(download) ? { kind: 'page', url: download.pageUrl } : download
 
 /**
  * The catalog entries (pure), by id. A world shipped with the installed Archipelago (its game in the
@@ -858,7 +852,7 @@ export function joinCatalog(
       latest: null,
       download,
       installedVersion: versionOf(customByGame.get(key) ?? []),
-      trust: download?.kind === 'github-latest' ? 'wiki-release' : 'unknown',
+      trust: isResolvedLater(download) ? 'wiki-release' : 'unknown',
       disabledByIndex: false,
     })
   }
@@ -951,6 +945,7 @@ const wikiPageSchema: z.ZodType<WikiPage> = z.object({
   download: z
     .discriminatedUnion('kind', [
       z.object({ kind: z.literal('github-latest'), repo: z.string(), pageUrl: z.string() }),
+      z.object({ kind: z.literal('github-link'), repo: z.string(), pageUrl: z.string() }),
       z.object({ kind: z.literal('page'), url: z.string() }),
     ])
     .nullable(),

@@ -156,6 +156,7 @@ function outcome(fields: Partial<ReadyOutcome> = {}): ReadyOutcome {
     playerName: '',
     restartNeeded: false,
     refinementFailed: false,
+    worldWarnings: [],
     profileUnavailable: false,
     ...fields,
   }
@@ -762,6 +763,20 @@ describe('« Jeu prêt » dialog', () => {
       ),
     ).toBeInTheDocument()
     expect(within(dialog).queryByText(/Identique à/)).toBeNull()
+  })
+
+  it('the end screen says what is unusual about the world it installed', async () => {
+    const { goat, dialog, user } = await openReady()
+    await user.click(within(dialog).getByRole('button', { name: 'Installer et préparer' }))
+    await waitFor(() => expect(goat.inputsOf('ready:run')).toHaveLength(1))
+    goat.emit('task:done', {
+      taskId: 'r1',
+      kind: 'ready',
+      result: outcome({ worldWarnings: ['world-prerelease', 'world-other-game'] }),
+    })
+    const notes = await within(dialog).findByRole('region', { name: 'À savoir' })
+    expect(within(notes).getByText('Monde installé')).toBeInTheDocument()
+    expect(within(notes).getByText(/Préversion.*Le jeu déclaré par ce monde/)).toBeInTheDocument()
   })
 
   it('the end screen says the name the YAML was added as when the session had that player already', async () => {

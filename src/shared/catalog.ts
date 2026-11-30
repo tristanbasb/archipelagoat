@@ -1,15 +1,20 @@
 // Rules about catalog entries shared by the main process and the renderer, so that both decide the
 // same way what the catalog can install and whether it has a later version.
 import { isAllowedExternalUrl } from './external-url'
-import type { CatalogEntry } from './types'
+import type { CatalogDownload, CatalogEntry } from './types'
+
+/** The download is asked to GitHub when the world is installed: its release is not known before. */
+export const isResolvedLater = (
+  download: CatalogDownload | null,
+): download is Exclude<CatalogDownload, { kind: 'page' }> =>
+  download?.kind === 'github-latest' || download?.kind === 'github-link'
 
 /**
- * The catalog has something to download for the entry: a release of the index, or the latest
- * GitHub release a wiki page points to (resolved when it is installed). Never a world the index
- * disables.
+ * The catalog has something to download for the entry: a release of the index, or what the GitHub
+ * link of a wiki page leads to (resolved when it is installed). Never a world the index disables.
  */
 export const isInstallable = (entry: CatalogEntry): boolean =>
-  !entry.disabledByIndex && (entry.latest !== null || entry.download?.kind === 'github-latest')
+  !entry.disabledByIndex && (entry.latest !== null || isResolvedLater(entry.download))
 
 function numericParts(version: string): number[] {
   return (version.match(/\d+/g) ?? []).map(Number)
