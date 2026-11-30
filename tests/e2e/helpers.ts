@@ -7,6 +7,7 @@
 // (inside createFakeApInstall and repoRoot), never through a static import.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   _electron as electron,
@@ -156,7 +157,8 @@ export async function freshDirs(
     root,
     userData: join(root, 'userData'),
     dataRoot: join(root, 'dataRoot'),
-    temp: join(root, 'temp'),
+    // Chromium puts the socket of its single-instance lock there, whose path Linux limits to 107 bytes.
+    temp: process.platform === 'win32' ? join(root, 'temp') : mkdtempSync(join(tmpdir(), 'goat-e2e-')),
     dialogs: join(root, 'dialogs.json'),
     fakeAp: opts.fakeAp ? await createFakeApInstall(join(root, 'fake-ap'), { games: FAKE_GAMES }) : null,
   }
@@ -268,7 +270,9 @@ export async function launchApp(opts: LaunchOptions): Promise<LaunchedApp> {
 
 /** Removes the folders of a launch, once its app is closed. */
 export function removeDirs(dirs: AppDirs): void {
-  rmSync(dirs.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  for (const dir of [dirs.root, dirs.temp]) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  }
 }
 
 // --- screens -----------------------------------------------------------------------------------
