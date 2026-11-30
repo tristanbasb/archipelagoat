@@ -8,8 +8,9 @@ import { AppError } from '@shared/errors'
 import { createTestContext, type TestCore } from '../../helpers/core'
 
 const SITE = 'https://archipelago.gg'
-const FLASK_COOKIE =
-  'session=eyJfaWQiOnsiIHUiOiJhYmMifX0.ZxAbCd.signature; Expires=Wed, 18 Nov 2026 12:00:00 GMT; HttpOnly; Path=/'
+// Flask's 31 days, from now: a fixed date would end up in the past and the jar would drop the cookie.
+const EXPIRES = new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toUTCString()
+const FLASK_COOKIE = `session=eyJfaWQiOnsiIHUiOiJhYmMifX0.ZxAbCd.signature; Expires=${EXPIRES}; HttpOnly; Path=/`
 
 let root: string
 let core: TestCore
