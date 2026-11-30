@@ -216,6 +216,19 @@ export async function appEnv(
   return env
 }
 
+/** Reports the CSP violations of the document to the binding of watchProblems, once; runs in the page. */
+function reportCspViolations(): void {
+  const page = window as unknown as {
+    __goatCspWatched?: true
+    __goatCspViolation?: (text: string) => void
+  }
+  if (page.__goatCspWatched) return
+  page.__goatCspWatched = true
+  document.addEventListener('securitypolicyviolation', (event) => {
+    page.__goatCspViolation?.(`${event.violatedDirective} ${event.blockedURI}`)
+  })
+}
+
 /**
  * Collects into `problems` the console errors, uncaught page errors and CSP violations of the pages
  * of `context` loaded from now on.
@@ -229,12 +242,7 @@ export async function watchProblems(context: BrowserContext, problems: string[])
   await context.exposeBinding('__goatCspViolation', (_source, text: string) => {
     problems.push(`csp: ${text}`)
   })
-  await context.addInitScript(() => {
-    document.addEventListener('securitypolicyviolation', (event) => {
-      const report = (window as unknown as { __goatCspViolation?: (text: string) => void }).__goatCspViolation
-      report?.(`${event.violatedDirective} ${event.blockedURI}`)
-    })
-  })
+  await context.addInitScript(reportCspViolations)
 }
 
 /**
@@ -254,6 +262,8 @@ export async function launchApp(opts: LaunchOptions): Promise<LaunchedApp> {
   await watchProblems(app.context(), problems)
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
+  // The window may have loaded before the init script was in place: its document is told now.
+  await page.evaluate(reportCspViolations)
 
   return {
     app,
