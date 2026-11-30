@@ -389,6 +389,7 @@ describe('runDoctor', () => {
   })
 
   it('says on Linux when the app runs without Chromium’s sandbox; Windows never asks', async () => {
+    core = createTestContext(dir, { os: 'win32' })
     const windows = await runDoctor(deps({ sandboxDisabled: () => true }))
     expect(byId(windows, 'chromium-sandbox')).toMatchObject({
       severity: 'ok',
