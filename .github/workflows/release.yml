@@ -60,6 +60,8 @@ jobs:
 
       - name: Package and publish (Windows)
         if: runner.os == 'Windows'
+        # PowerShell, the default there, splits `-c.publish.provider` at its dot.
+        shell: bash
         run: npx electron-builder --win --publish always -c.publish.provider=github -c.publish.releaseType=draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
