@@ -42,6 +42,8 @@ for (const lang of ['fr', 'en'] as const) {
       grid.getByRole('article'),
       'seeded catalog: check CATALOG_VERSION in tests/e2e/seed-catalog.ts against SAVED_VERSION in catalog.ts',
     ).toHaveCount(SEEDED_GAMES.length)
+    // A cover loads once its card has been on screen: on a small one (CI) the last cards are below the fold.
+    for (const card of await grid.getByRole('article').all()) await card.scrollIntoViewIfNeeded()
     const pictures = grid.locator('.game-cover[data-state="image"] img')
     await expect(
       pictures,
@@ -62,6 +64,7 @@ for (const lang of ['fr', 'en'] as const) {
         },
       )
       .toEqual(SEEDED_GAMES.map(() => true))
+    await screenTitle(page).scrollIntoViewIfNeeded()
     // A world the index disables: greyed, with its badge, and no « Jeu prêt » nor install.
     const disabled = grid.getByRole('article', { name: 'Celeste', exact: true })
     await expect(disabled).toHaveAttribute('data-disabled-by-index', 'true')
