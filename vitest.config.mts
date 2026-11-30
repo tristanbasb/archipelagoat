@@ -39,7 +39,13 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: 'unit', environment: 'node', include: ['tests/unit/**/*.test.ts'] },
+        test: {
+          name: 'unit',
+          environment: 'node',
+          include: ['tests/unit/**/*.test.ts'],
+          // They use the real disk and real programs (powershell.exe): a CI runner can stall past the 5 s default.
+          testTimeout: 20_000,
+        },
       },
       {
         extends: true,
