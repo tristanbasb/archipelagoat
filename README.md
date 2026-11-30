@@ -69,6 +69,8 @@ Linux, en français et en anglais, sans terminal ni édition de `host.yaml` à l
 
 ### Installation
 
+**[Télécharger la dernière version](https://github.com/tristanbasb/archipelagoat/releases/latest)** : sous Windows, prends `ArchipelaGOAT-Setup-<version>.exe`.
+
 Chaque version fournit cinq fichiers, et `SHA256SUMS.txt` pour les vérifier
 (`sha256sum -c SHA256SUMS.txt --ignore-missing` sous Linux, `Get-FileHash <fichier>` sous Windows).
 
@@ -220,6 +222,8 @@ terminal and no hand-editing of `host.yaml`.
 | ![Ready to play, done](tests/e2e/screenshots/en/ready-done.png)         | ![Checks per player](tests/e2e/screenshots/en/checks-panel.png)    |
 
 ### Install
+
+**[Download the latest version](https://github.com/tristanbasb/archipelagoat/releases/latest)**: on Windows, take `ArchipelaGOAT-Setup-<version>.exe`.
 
 Each version comes as five files, with `SHA256SUMS.txt` to check them
 (`sha256sum -c SHA256SUMS.txt --ignore-missing` on Linux, `Get-FileHash <file>` on Windows).
